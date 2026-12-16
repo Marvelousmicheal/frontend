@@ -5,7 +5,6 @@ import App from "./App.js";
 import { fetchCatalog, fetchRegistryStatus, fetchResourceMeta } from "./api/resources.js";
 import type { CatalogFilters } from "./api/resources.js";
 import i18n, { loadLocale } from "./i18n/config.js";
-import { clearSession, setSession } from "./lib/session.js";
 
 vi.mock("./i18n/config.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./i18n/config.js")>();

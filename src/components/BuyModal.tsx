@@ -53,14 +53,14 @@ export function BuyModal({
   const safeResultUrl = result?.url ? safeExternalUrl(result.url) : null;
   const isWalletRejection = errorCode === X402_ERROR_CODES.WALLET_REJECTED;
   const isSettlementFailure = errorCode === X402_ERROR_CODES.SETTLEMENT_FAILED;
-  const deliveryFailed = status === "success" && !!result && !safeResultUrl && !result.download;
+  const deliveryFailed = status === "success" && !!result && (!!result.recovery || (!safeResultUrl && !result.download));
 
   const isPriceConflict = status === "price_changed" || errorCode === "PRICE_CONFLICT" || errorCode === "QUOTE_CHANGED";
   const updatedPrice = updatedAmount?.toString() ?? price;
   const updatedDisplayPrice = formatPrice(updatedPrice);
 
   const handleConfirmUpdatedPrice = useCallback(() => {
-    buy(accessUrl, { quotedAmount: updatedPrice, currentAmount: updatedPrice });
+    buy(accessUrl, { quotedAmount: updatedPrice });
   }, [updatedPrice, buy, accessUrl]);
 
   const handleDismissUpdatedPrice = reset;
@@ -134,21 +134,9 @@ export function BuyModal({
           {/* ── Price conflict / changed quote ────────────────────────────── */}
           {isPriceConflict && status !== "paying" && (
             <div className="space-y-3 rounded-xl border border-warning/30 bg-warning-soft p-3.5">
-              <p className="text-sm font-medium text-warning">
-                {t("buy.price_changed", {
-                  defaultValue: "The price for this resource has changed.",
-                })}
-              </p>
+              <p className="text-sm font-medium text-warning">{errorCode === "QUOTE_CHANGED" ? t("buy.quote_changed_title") : t("buy.price_conflict_title")}</p>
               <p className="text-sm text-fg">
-                {t("buy.updated_amount", {
-                  defaultValue: "Updated amount: {{price}} USDC",
-                  price: updatedDisplayPrice,
-                })}
-              </p>
-              <p className="text-xs text-fg-muted">
-                {t("buy.confirm_updated_amount", {
-                  defaultValue: "Confirm the updated amount before continuing to your wallet.",
-                })}
+                {updatedAmount == null ? t("buy.error_fallback_409") : t("buy.price_conflict_body", { price: updatedDisplayPrice })}
               </p>
               <div className="flex gap-2">
                 <button
@@ -156,16 +144,13 @@ export function BuyModal({
                   disabled={!walletAddress || updatedAmount == null}
                   className="synapse-btn synapse-btn--primary synapse-btn--sm"
                 >
-                  {t("buy.confirm_new_price", {
-                    defaultValue: "Confirm {{price}} USDC",
-                    price: updatedDisplayPrice,
-                  })}
+                  {t("buy.quote_changed_confirm")}
                 </button>
                 <button
                   onClick={handleDismissUpdatedPrice}
                   className="synapse-btn synapse-btn--ghost synapse-btn--sm"
                 >
-                  {t("buy.cancel", { defaultValue: "Cancel" })}
+                  {t("common.cancel")}
                 </button>
               </div>
             </div>
@@ -253,17 +238,18 @@ export function BuyModal({
                 </a>
               )}
 
+              {result.txHash && <p className="break-all text-xs">{t("buy.settlement_reference")} {result.txHash}</p>}
               {deliveryFailed && (
                 <div className="space-y-3 rounded-xl border border-warning/30 bg-warning-soft p-3.5">
                   <p className="text-sm text-warning">
-                    {t("buy.delivery_failed")}
+                    {result.message ?? t("buy.delivery_recovery_body")}
                   </p>
                   <p className="text-xs text-fg-muted">
-                    {t("buy.delivery_failed_hint")}
+                    {t("buy.settlement_reference_hint")}
                   </p>
                   {result.recovery && (
                     <button onClick={retryDelivery} className="synapse-btn synapse-btn--secondary w-full">
-                      {t("buy.recover_delivery")}
+                      {t(result.status === "interrupted-body" ? "buy.recover_file" : "buy.recover_delivery")}
                     </button>
                   )}
                 </div>
@@ -329,7 +315,7 @@ export function BuyModal({
                   )}
                   {isSettlementFailure && (
                     <p className="mt-1 text-xs text-fg-muted">
-                      {t("buy.settlement_failed_guidance")}
+                      {t("buy.settlement_failed_guidance")} {t("buy.settlement_failed_reference")}
                     </p>
                   )}
                   {errorCode === FREIGHTER_NOT_FOUND_CODE && (
@@ -344,7 +330,7 @@ export function BuyModal({
                   )}
                 </div>
               </div>
-              {!isSettlementFailure && !isPriceConflict && (
+              {!isPriceConflict && (
                 <button
                   onClick={() => buy(accessUrl)}
                   disabled={!walletAddress}
