@@ -246,7 +246,7 @@
     "wallet_rejected_hint": "Haga clic en «Pagar» de nuevo y apruebe la solicitud en Freighter para completar la compra.",
     "settlement_failed_title": "La liquidación del pago falló",
     "settlement_failed_description": "Su billetera firmó el pago, pero la liquidación no se completó en la red Stellar.",
-    "settlement_failed_hint": "Verifique que su billetera tenga USDC suficiente y esté conectada a la red correcta, luego inténtelo de nuevo. Si el problema persiste, revise la transacción en Stellar Explorer."
+    "settlement_failed_hint": "Verifique que su billetera tenga USDC suficiente y esté conectada a la red correcta, luego inténtelo de nuevo. Si el problema persiste, revise la transacción en Stellar Explorer.",
     "price_conflict_title": "El precio ha cambiado",
     "price_conflict_description": "El precio de este recurso cambió de {{previousPrice}} a {{updatedPrice}} USDC. Revise el monto actualizado antes de continuar.",
     "price_conflict_confirm": "Confirmar {{price}} USDC",

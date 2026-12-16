@@ -257,7 +257,7 @@
     "settlement_failed_title": "Payment settlement failed",
     "settlement_failed_body": "Your wallet approved the request, but the payment could not be settled on Stellar. No resource was delivered.",
     "settlement_failed_hint": "Check that your wallet holds enough USDC and XLM for fees, confirm it is on the correct network, then try again.",
-    "settlement_failed_reference": "If a transaction was submitted, check its status on Stellar Explorer before retrying to avoid a duplicate payment."
+    "settlement_failed_reference": "If a transaction was submitted, check its status on Stellar Explorer before retrying to avoid a duplicate payment.",
     "price_conflict_title": "Price has changed",
     "price_conflict_body": "The listing price was updated to {{price}} USDC. Review the new amount and confirm before paying again.",
     "price_conflict_confirm": "Confirm {{price}} USDC",
