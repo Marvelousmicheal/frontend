@@ -1,5 +1,15 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { ApiError, getJson, isArray, hasKeys, authHeaders, setTokenProvider, readJson, parseRetryAfter, REQUEST_TIMEOUT_MS } from "./http.js";
+import {
+  FIXTURE_TRUNCATED_JSON,
+  FIXTURE_PLAIN_TEXT_BODY,
+  FIXTURE_WRAPPED_ENVELOPE,
+  FIXTURE_HEALTH_CHECK_BODY,
+  FIXTURE_PROXY_AUTH_ERROR,
+  FIXTURE_NGINX_502_HTML,
+  FIXTURE_ALB_503_JSON,
+  FIXTURE_CLOUDFLARE_504_HTML,
+} from "../test/apiFixtures.js";
 
 function respond(body: string, status = 200, type = "application/json") {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status, headers: { "content-type": type } })));
@@ -136,5 +146,120 @@ describe("API responses", () => {
   it("identifies a crashed Vercel function as a server error", async () => {
     respond("A server error has occurred\nFUNCTION_INVOCATION_FAILED", 500, "text/plain");
     await expect(getJson("/resources", "Failed")).rejects.toMatchObject({ kind: "http", status: 500, message: expect.stringContaining("server error") });
+  });
+});
+
+describe("distinct recovery guidance", () => {
+  afterEach(() => { vi.unstubAllGlobals(); setTokenProvider(null); });
+
+  // ── helpers ───────────────────────────────────────────────────────────
+
+  function respondWith(body: string, status: number, contentType: string) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(body, { status, headers: { "content-type": contentType } }),
+      ),
+    );
+  }
+
+  // ── invalid JSON bodies ───────────────────────────────────────────────
+
+  it("classifies a truncated JSON body as misconfigured, not unreachable", async () => {
+    respondWith(FIXTURE_TRUNCATED_JSON, 200, "application/json");
+    const err = await getJson("/resources", "Failed").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("misconfigured");
+  });
+
+  it("classifies a plain-text 500 body as an http error, not unreachable", async () => {
+    respondWith(FIXTURE_PLAIN_TEXT_BODY, 500, "text/plain");
+    const err = await getJson("/resources", "Failed").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("http");
+    expect((err as ApiError).status).toBe(500);
+  });
+
+  // ── unexpected shapes ─────────────────────────────────────────────────
+
+  it("classifies a wrapped-envelope response as misconfigured when an array is expected", async () => {
+    respondWith(FIXTURE_WRAPPED_ENVELOPE, 200, "application/json");
+    const err = await getJson("/resources", "Failed", undefined, isArray).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("misconfigured");
+  });
+
+  it("classifies a health-check response as misconfigured when a keyed object is expected", async () => {
+    respondWith(FIXTURE_HEALTH_CHECK_BODY, 200, "application/json");
+    const err = await getJson("/agent/status", "Failed", undefined, hasKeys("agent")).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("misconfigured");
+  });
+
+  it("classifies a proxy auth-error envelope as misconfigured when an array is expected", async () => {
+    respondWith(FIXTURE_PROXY_AUTH_ERROR, 200, "application/json");
+    const err = await getJson("/resources", "Failed", undefined, isArray).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("misconfigured");
+  });
+
+  it("includes VITE_API_URL guidance in misconfigured messages", async () => {
+    respondWith(FIXTURE_WRAPPED_ENVELOPE, 200, "application/json");
+    const err = await getJson("/resources", "Failed", undefined, isArray).catch((e: unknown) => e);
+    expect((err as ApiError).message).toMatch(/VITE_API_URL/i);
+  });
+
+  // ── gateway outages ───────────────────────────────────────────────────
+
+  it("classifies an nginx 502 HTML page as unreachable", async () => {
+    respondWith(FIXTURE_NGINX_502_HTML, 502, "text/html");
+    const err = await getJson("/resources", "Failed").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("unreachable");
+    expect((err as ApiError).status).toBe(502);
+  });
+
+  it("classifies an ALB 503 JSON body as unreachable", async () => {
+    respondWith(FIXTURE_ALB_503_JSON, 503, "application/json");
+    const err = await getJson("/resources", "Failed").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("unreachable");
+    expect((err as ApiError).status).toBe(503);
+  });
+
+  it("classifies a Cloudflare 504 HTML page as unreachable", async () => {
+    respondWith(FIXTURE_CLOUDFLARE_504_HTML, 504, "text/html");
+    const err = await getJson("/resources", "Failed").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).kind).toBe("unreachable");
+    expect((err as ApiError).status).toBe(504);
+  });
+
+  // ── distinct kinds across all three failure modes ─────────────────────
+
+  it("produces distinct error kinds for invalid JSON, wrong shape, and gateway outage", async () => {
+    // Invalid JSON → misconfigured
+    respondWith(FIXTURE_TRUNCATED_JSON, 200, "application/json");
+    const invalidJson = await getJson("/resources", "Failed").catch((e: unknown) => e) as ApiError;
+
+    // Wrong shape → misconfigured (same kind, different root cause)
+    respondWith(FIXTURE_WRAPPED_ENVELOPE, 200, "application/json");
+    const wrongShape = await getJson("/resources", "Failed", undefined, isArray).catch((e: unknown) => e) as ApiError;
+
+    // Gateway outage → unreachable
+    respondWith(FIXTURE_NGINX_502_HTML, 502, "text/html");
+    const gatewayOutage = await getJson("/resources", "Failed").catch((e: unknown) => e) as ApiError;
+
+    // The API layer must distinguish infrastructure failures from payload problems.
+    expect(gatewayOutage.kind).toBe("unreachable");
+    expect(invalidJson.kind).toBe("misconfigured");
+    expect(wrongShape.kind).toBe("misconfigured");
+
+    // The two misconfigured cases must both include VITE_API_URL guidance.
+    expect(invalidJson.message).toMatch(/VITE_API_URL/i);
+    expect(wrongShape.message).toMatch(/VITE_API_URL/i);
+
+    // The unreachable case must NOT include VITE_API_URL (it's an infra problem).
+    expect(gatewayOutage.message).not.toMatch(/VITE_API_URL/i);
   });
 });
