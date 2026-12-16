@@ -1,0 +1,26 @@
+name: Frontend diagnostics
+on:
+  push:
+    branches: [ci/diagnose-frontend-dec16]
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm view semver@6.3.2 dist.integrity
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - if: always()
+        run: npm run typecheck
+      - if: always()
+        run: npm test
+      - if: always()
+        run: npm run bundle:check
