@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useBuyResource } from "../hooks/useBuyResource.js";
 import { FREIGHTER_INSTALL_URL, FREIGHTER_NOT_FOUND_CODE, type WalletErrorCode } from "../lib/freighter.js";
@@ -48,59 +48,22 @@ export function BuyModal({
   walletErrorCode,
 }: BuyModalProps) {
   const { t } = useTranslation();
-  const { status, result, error, errorCode, buy, reset } = useBuyResource(walletAddress);
+  const { status, result, error, errorCode, buy, reset, retryDelivery, updatedAmount, receiptId: lastReceiptId } = useBuyResource(walletAddress);
   const displayPrice = formatPrice(price);
   const safeResultUrl = result?.url ? safeExternalUrl(result.url) : null;
-  const safeRecoveryUrl = result?.recoveryUrl ? safeExternalUrl(result.recoveryUrl) : null;
   const isWalletRejection = errorCode === X402_ERROR_CODES.WALLET_REJECTED;
   const isSettlementFailure = errorCode === X402_ERROR_CODES.SETTLEMENT_FAILED;
   const deliveryFailed = status === "success" && !!result && !safeResultUrl && !result.download;
 
-  // Price conflict / changed quote state: the server quoted a different amount
-  // than the one the buyer originally confirmed. We surface the updated amount
-  // and require an explicit confirmation before prompting the wallet again.
-  const [pendingQuote, setPendingQuote] = useState<string | null>(null);
-  const [confirmedPrice, setConfirmedPrice] = useState<string | null>(null);
-
-  // Keep the last successful receipt ID around so the receipt route stays
-  // reachable even after the purchase confirmation is dismissed.
-  const [lastReceiptId, setLastReceiptId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const receiptId = result?.receiptId ?? null;
-    if (receiptId) setLastReceiptId(receiptId);
-  }, [result]);
-
-  // Detect a price conflict reported by the buy hook (either via a dedicated
-  // error code or an updated quoted amount in the result/error payload).
-  useEffect(() => {
-    const quoted =
-      (result as { quotedPrice?: string } | null)?.quotedPrice ??
-      (error as unknown as { quotedPrice?: string } | null)?.quotedPrice ??
-      null;
-    if (quoted && quoted !== price) {
-      setPendingQuote(quoted);
-    }
-  }, [result, error, price]);
-
-  const isPriceConflict =
-    pendingQuote !== null ||
-    errorCode === "PRICE_CONFLICT" ||
-    errorCode === "QUOTE_CHANGED";
-
-  const updatedPrice = pendingQuote ?? price;
+  const isPriceConflict = status === "price_changed" || errorCode === "PRICE_CONFLICT" || errorCode === "QUOTE_CHANGED";
+  const updatedPrice = updatedAmount?.toString() ?? price;
   const updatedDisplayPrice = formatPrice(updatedPrice);
 
   const handleConfirmUpdatedPrice = useCallback(() => {
-    setConfirmedPrice(updatedPrice);
-    setPendingQuote(null);
-    buy(accessUrl);
+    buy(accessUrl, { quotedAmount: updatedPrice, currentAmount: updatedPrice });
   }, [updatedPrice, buy, accessUrl]);
 
-  const handleDismissUpdatedPrice = useCallback(() => {
-    setPendingQuote(null);
-    reset();
-  }, [reset]);
+  const handleDismissUpdatedPrice = reset;
 
   // Block close mid-payment so a half-signed flow isn't abandoned silently.
   const handleClose = useCallback(() => {
@@ -190,7 +153,7 @@ export function BuyModal({
               <div className="flex gap-2">
                 <button
                   onClick={handleConfirmUpdatedPrice}
-                  disabled={!walletAddress}
+                  disabled={!walletAddress || updatedAmount == null}
                   className="synapse-btn synapse-btn--primary synapse-btn--sm"
                 >
                   {t("buy.confirm_new_price", {
@@ -298,22 +261,11 @@ export function BuyModal({
                   <p className="text-xs text-fg-muted">
                     {t("buy.delivery_failed_hint")}
                   </p>
-                  {safeRecoveryUrl && (
-                    <a
-                      href={safeRecoveryUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="synapse-btn synapse-btn--secondary synapse-btn--sm w-full"
-                    >
-                      {t("buy.recover_delivery")} ↗
-                    </a>
+                  {result.recovery && (
+                    <button onClick={retryDelivery} className="synapse-btn synapse-btn--secondary w-full">
+                      {t("buy.recover_delivery")}
+                    </button>
                   )}
-                  <button
-                    onClick={() => onCopyUrl(accessUrl)}
-                    className="synapse-btn synapse-btn--ghost synapse-btn--sm w-full"
-                  >
-                    {t("buy.copy_access_url")}
-                  </button>
                 </div>
               )}
 
@@ -392,15 +344,7 @@ export function BuyModal({
                   )}
                 </div>
               </div>
-              {isSettlementFailure ? (
-                <button
-                  onClick={() => onCopyUrl(accessUrl)}
-                  className="synapse-btn synapse-btn--secondary w-full"
-                >
-                  {t("buy.copy_access_url")}
-                </button>
-              ) : (
-              {!isPriceConflict && (
+              {!isSettlementFailure && !isPriceConflict && (
                 <button
                   onClick={() => buy(accessUrl)}
                   disabled={!walletAddress}

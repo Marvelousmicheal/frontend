@@ -355,6 +355,9 @@ describe("App failure recovery", () => {
     // Signing in again resumes the same page.
     act(() => setSession(session()));
     expect(await screen.findByText(content)).toBeInTheDocument();
+  });
+});
+
 describe("App catalog counts (#369)", () => {
   it("labels the previous count until the filtered response settles", async () => {
     vi.mocked(fetchRegistryStatus).mockResolvedValue({ resourceCount: 2 });
@@ -434,6 +437,9 @@ describe("App shareable preview links (#368)", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(window.location.search).toBe("");
     expect(await screen.findByText("Atlas of Stellar Networks")).toBeInTheDocument();
+  });
+});
+
 describe("App across tabs and refreshes", () => {
   let otherTab: BroadcastChannel;
 

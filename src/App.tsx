@@ -224,13 +224,11 @@ export default function App() {
   useEffect(() => {
     if (resourcesStatus !== "success" || !loadedFilters || hasActiveFilters(loadedFilters)) return;
     // Retain the last unfiltered response across subsequent filtered searches.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setUnfiltered(resources);
   }, [resourcesStatus, loadedFilters, resources]);
 
   useEffect(() => {
     // Remember titles from prior pages for purchase receipt labels.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setResourceTitles((prev) => {
       const updated = { ...prev };
       for (const r of resources) updated[r.id] = r.title;
