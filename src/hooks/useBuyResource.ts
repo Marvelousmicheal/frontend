@@ -211,7 +211,21 @@ export function useBuyResource(address: string | null): BuyState {
     // Intentionally retain receiptId so a receipt route stays available after dismissal.
   }, []);
 
-  useEffect(() => () => { runRef.current += 1; }, []);
+  // A new payer must never inherit the previous wallet's receipt or recovery.
+  const [payer, setPayer] = useState(address);
+  if (payer !== address) {
+    setPayer(address);
+    setStatus("idle");
+    setResult(null);
+    setError(null);
+    setErrorCode(null);
+    setUpdatedAmount(null);
+    setReceiptId(null);
+    setDeliveryStatus(null);
+    setSettlementRef(null);
+  }
+
+  useEffect(() => () => { runRef.current += 1; }, [address]);
 
   // Revoke object URLs when the result changes or the component unmounts to avoid blob leaks.
   useEffect(() => {
@@ -229,7 +243,8 @@ export function useBuyResource(address: string | null): BuyState {
     errorCode,
     settlementRef,
     deliveryStatus,
-    updatedAmount, receiptId,
+    updatedAmount,
+    receiptId,
     buy,
     retryDelivery,
     reset,

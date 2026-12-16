@@ -11,7 +11,6 @@ vi.mock("./i18n/config.js", async (importOriginal) => {
   return { ...actual, loadLocale: vi.fn(actual.loadLocale) };
 });
 
-vi.mock("./components/CreatorDashboard.js", () => ({ CreatorDashboard: () => <p>creator dashboard</p> }));
 vi.mock("./components/AnalyticsDashboard.js", () => ({ AnalyticsDashboard: () => <p>analytics dashboard</p> }));
 import { ApiError } from "./api/http.js";
 import type { Resource } from "./components/ResourceCard.js";
@@ -22,7 +21,10 @@ import { clearSession, setSession } from "./lib/session.js";
 const creator = vi.hoisted(() => ({ confirmPrice: (_price: string) => {} }));
 vi.mock("./components/CreatorDashboard.js", () => ({
   CreatorDashboard: ({ onEditPrice }: { onEditPrice: (r: Resource) => void }) => (
-    <button onClick={() => onEditPrice({ id: "1", price: "5.00" } as Resource)}>edit price</button>
+    <>
+      <p>creator dashboard</p>
+      <button onClick={() => onEditPrice({ id: "1", price: "5.00" } as Resource)}>edit price</button>
+    </>
   ),
 }));
 vi.mock("./components/EditPriceModal.js", () => ({
@@ -69,6 +71,9 @@ function resource(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 const mockResource = resource();
+
+// A preview updates the URL, which persists across jsdom renders.
+afterEach(() => { window.history.replaceState(null, "", "/"); });
 
 describe("App catalog empty states", () => {
   beforeEach(() => {
@@ -394,7 +399,6 @@ describe("App shareable preview links (#368)", () => {
     vi.mocked(fetchCatalog).mockReset().mockResolvedValue([resource({ id: meta.id })]);
     vi.mocked(fetchResourceMeta).mockReset().mockResolvedValue(meta);
   });
-  afterEach(() => window.history.replaceState(null, "", "/"));
 
   it("opens a copied link in a fresh session and keeps catalog navigation on close", async () => {
     const user = userEvent.setup();

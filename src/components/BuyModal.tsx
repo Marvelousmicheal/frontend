@@ -242,7 +242,7 @@ export function BuyModal({
               {deliveryFailed && (
                 <div className="space-y-3 rounded-xl border border-warning/30 bg-warning-soft p-3.5">
                   <p className="text-sm text-warning">
-                    {result.message ?? t("buy.delivery_recovery_body")}
+                    {error ?? result.message ?? t("buy.delivery_recovery_body")}
                   </p>
                   <p className="text-xs text-fg-muted">
                     {t("buy.settlement_reference_hint")}
