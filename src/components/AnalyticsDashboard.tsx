@@ -18,14 +18,30 @@ const earnedOf = (r: ResourceStat) => {
 };
 
 export function AnalyticsDashboard({ apiKey }: Props) {
-  const { t } = useTranslation();
-  const { data, loading, error, errorObject, retry } = useAnalytics(apiKey);
+  const { t, i18n } = useTranslation();
+  const { data, loading, error, errorObject, lastRefreshedAt, retry } = useAnalytics(apiKey);
 
   const sorted = useMemo(() => [...(data?.resources ?? [])].sort((a, b) => earnedOf(b) - earnedOf(a)), [data]);
+  const lastRefreshed = lastRefreshedAt
+    ? (
+        <p className="text-xs text-fg-muted">
+          {t("analytics.last_refreshed", {
+            time: new Date(lastRefreshedAt).toLocaleString(i18n.language || undefined),
+          })}
+        </p>
+      )
+    : null;
 
   if (loading && !data) return <AnalyticsSkeleton />;
 
-  if (error) return <ErrorBanner message={error} retryAfterMs={retryAfterMsFrom(errorObject)} onRetry={retry} />;
+  if (error) {
+    return (
+      <>
+        <ErrorBanner message={error} retryAfterMs={retryAfterMsFrom(errorObject)} onRetry={retry} />
+        {lastRefreshed}
+      </>
+    );
+  }
 
   if (!data) return null;
 
@@ -53,6 +69,8 @@ export function AnalyticsDashboard({ apiKey }: Props) {
 
   return (
     <div className="space-y-6" aria-live="polite" aria-busy={loading}>
+      {lastRefreshed}
+
       {/* Summary cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <StatCard

@@ -406,6 +406,7 @@
     "resource_url": "URL del recurso",
     "recent_payments": "Pagos recientes",
     "no_payments": "Aún no hay pagos",
+    "last_refreshed": "Última actualización {{time}}",
     "across_resources_plural": "en {{count}} recursos"
   },
   "creator": {
