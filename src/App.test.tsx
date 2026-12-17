@@ -15,6 +15,8 @@ vi.mock("./components/AnalyticsDashboard.js", () => ({ AnalyticsDashboard: () =>
 import { ApiError } from "./api/http.js";
 import type { Resource } from "./components/ResourceCard.js";
 import { CATALOG_CHANNEL } from "./hooks/useCatalogSync.js";
+import { CACHE_TTL_MS, catalogCacheVersion } from "./lib/catalogCache.js";
+import { API_BASE, STELLAR_NETWORK } from "./lib/config.js";
 import { clearSession, setSession } from "./lib/session.js";
 
 // Stand-ins that expose the callbacks App passes to the creator flows.
@@ -48,12 +50,18 @@ vi.mock("@stellar/freighter-api", () => ({
   getAddress: vi.fn(),
 }));
 
-vi.mock("./api/resources.js", () => ({
-  fetchCatalog: vi.fn(),
-  fetchResourceMeta: vi.fn(),
-  fetchMyResources: vi.fn(),
-  fetchRegistryStatus: vi.fn(),
-}));
+vi.mock("./api/resources.js", async (importOriginal) => {
+  // Keep the real row-shape exports (used to version cached snapshots) and
+  // stub only the network calls.
+  const actual = await importOriginal<typeof import("./api/resources.js")>();
+  return {
+    ...actual,
+    fetchCatalog: vi.fn(),
+    fetchResourceMeta: vi.fn(),
+    fetchMyResources: vi.fn(),
+    fetchRegistryStatus: vi.fn(),
+  };
+});
 
 function resource(overrides: Partial<Record<string, unknown>> = {}) {
   return {
@@ -74,6 +82,57 @@ const mockResource = resource();
 
 // A preview updates the URL, which persists across jsdom renders.
 afterEach(() => { window.history.replaceState(null, "", "/"); });
+
+describe("App offline catalog snapshots (#396)", () => {
+  const unfilteredKey = "synapsvault-catalog:";
+
+  /** Seeds a versioned catalog snapshot as the current deployment wrote it. */
+  function seedSnapshot(at: number): void {
+    sessionStorage.setItem(
+      unfilteredKey,
+      JSON.stringify({
+        v: catalogCacheVersion({ apiBase: API_BASE, network: STELLAR_NETWORK }),
+        data: [mockResource],
+        at,
+      }),
+    );
+  }
+
+  beforeEach(() => {
+    vi.mocked(fetchRegistryStatus).mockResolvedValue({ resourceCount: 0 });
+    vi.mocked(fetchCatalog).mockReset();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    sessionStorage.clear();
+  });
+
+  it("serves a recent snapshot offline and keeps its listing purchasable", async () => {
+    seedSnapshot(Date.now());
+    vi.mocked(fetchCatalog).mockRejectedValue(new ApiError("Network down", "unreachable"));
+
+    render(<App />);
+
+    expect(await screen.findByText("Atlas of Stellar Networks")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy" })).toBeInTheDocument();
+    expect(screen.getByText(/Offline — catalog may be outdated/)).toBeInTheDocument();
+  });
+
+  it("withholds an expired snapshot's listings from the purchase flow", async () => {
+    seedSnapshot(Date.now() - CACHE_TTL_MS - 60_000);
+    vi.mocked(fetchCatalog).mockRejectedValue(new ApiError("Network down", "unreachable"));
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Network down|Couldn't refresh the catalog/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Atlas of Stellar Networks")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Buy" })).not.toBeInTheDocument();
+    expect(sessionStorage.getItem(unfilteredKey)).toBeNull();
+  });
+});
 
 describe("App catalog empty states", () => {
   beforeEach(() => {
