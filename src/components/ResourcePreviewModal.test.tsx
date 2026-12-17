@@ -246,6 +246,26 @@ describe("ResourcePreviewModal", () => {
     expect(screen.queryByRole("img", { name: /no preview available/i })).not.toBeInTheDocument();
   });
 
+  it("keeps preview actions in place when artwork is missing (#409)", async () => {
+    vi.mocked(fetchResourceMeta).mockResolvedValue({
+      ...mockResourceMeta,
+      thumbnailUrl: null,
+    });
+
+    render(
+      <ResourcePreviewModal
+        resourceId="res-1"
+        onClose={mockOnClose}
+        onCopyUrl={mockOnCopyUrl}
+        onBuy={vi.fn()}
+      />,
+    );
+
+    const placeholder = await screen.findByRole("img", { name: /no preview available/i });
+    expect(placeholder).toHaveClass("h-32");
+    expect(screen.getByRole("button", { name: "Buy 10.00 USDC" })).toBeInTheDocument();
+  });
+
   it("shows the skeleton again when a loaded thumbnail source is replaced by a loading one", async () => {
     vi.mocked(fetchResourceMeta).mockResolvedValue({
       ...mockResourceMeta,

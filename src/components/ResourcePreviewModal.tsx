@@ -269,14 +269,12 @@ export function ResourcePreviewModal({
           {status === "success" && data && (
             <div className="space-y-4">
               {/* Lazy-loaded thumbnail (#310) */}
-              {data.thumbnailUrl && (
-                <LazyImage
-                  key={data.thumbnailUrl}
-                  src={data.thumbnailUrl}
-                  alt={`${data.title} thumbnail`}
-                  className="h-32 w-full"
-                />
-              )}
+              <LazyImage
+                key={data.thumbnailUrl ?? "missing"}
+                src={data.thumbnailUrl}
+                alt={`${data.title} thumbnail`}
+                className="h-32 w-full"
+              />
 
               <div>
                 <h3 className="text-lg font-semibold text-fg">
