@@ -75,7 +75,7 @@ export async function fetchResourceMeta(id: string, signal?: AbortSignal): Promi
 }
 
 /** Catalog fields a resource card needs in order to render and open. */
-const CATALOG_ROW_STRING_FIELDS = [
+export const CATALOG_ROW_STRING_FIELDS = [
   "id",
   "title",
   "price",
@@ -86,7 +86,12 @@ const CATALOG_ROW_STRING_FIELDS = [
   "accessUrl",
 ] as const;
 
-function isUsableCatalogRow(value: unknown): boolean {
+/**
+ * Shape contract for catalog rows the UI consumes. Also used to version cached
+ * snapshots: extending the required row shape changes the descriptor and makes
+ * stored snapshots from older builds incompatible.
+ */
+export function isUsableCatalogRow(value: unknown): boolean {
   if (!isRecord(value)) return false;
   return (
     CATALOG_ROW_STRING_FIELDS.every((field) => typeof value[field] === "string") &&

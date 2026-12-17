@@ -1,11 +1,42 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fetchCatalogWithCache, canonicalFilterKey, CACHE_MAX_ENTRIES } from "./catalogCache.js";
+import {
+  fetchCatalogWithCache,
+  canonicalFilterKey,
+  CACHE_MAX_ENTRIES,
+  CACHE_TTL_MS,
+  catalogCacheVersion,
+  CATALOG_CACHE_ROW_SHAPE,
+} from "./catalogCache.js";
 import { fetchCatalog } from "../api/resources.js";
 import { ApiError } from "../api/http.js";
+import { API_BASE, STELLAR_NETWORK } from "./config.js";
 
-vi.mock("../api/resources.js", () => ({
-  fetchCatalog: vi.fn(),
-}));
+vi.mock("../api/resources.js", async (importOriginal) => {
+  // Keep the real row-shape exports the cache validates against; only the
+  // network call is stubbed.
+  const actual = await importOriginal<typeof import("../api/resources.js")>();
+  return { ...actual, fetchCatalog: vi.fn() };
+});
+
+/** A catalog row that satisfies the usable-row contract the UI consumes. */
+function row(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "1",
+    title: "A",
+    price: "1",
+    resourceType: "link",
+    walletAddress: "GDUMMY",
+    verificationStatus: "pending",
+    onchainStatus: "pending",
+    accessUrl: "https://example.com/r",
+    listed: true,
+    ...overrides,
+  };
+}
+
+function currentCacheVersion(): string {
+  return catalogCacheVersion({ apiBase: API_BASE, network: STELLAR_NETWORK });
+}
 
 describe("fetchCatalogWithCache", () => {
   beforeEach(() => {
@@ -14,32 +45,32 @@ describe("fetchCatalogWithCache", () => {
   });
 
   it("returns fresh data when the network request succeeds", async () => {
-    vi.mocked(fetchCatalog).mockResolvedValue([{ id: "1", title: "A" }]);
+    vi.mocked(fetchCatalog).mockResolvedValue([row()]);
 
     const result = await fetchCatalogWithCache({ search: "test" });
 
     expect(result.stale).toBe(false);
-    expect(result.data).toEqual([{ id: "1", title: "A" }]);
+    expect(result.data).toEqual([row()]);
     expect(result.syncedAt).toBeInstanceOf(Date);
   });
 
   it("returns cached data with stale=true when the network fails", async () => {
     vi.mocked(fetchCatalog)
-      .mockResolvedValueOnce([{ id: "1", title: "A" }])
+      .mockResolvedValueOnce([row()])
       .mockRejectedValueOnce(new ApiError("Network down", "unreachable"));
 
     await fetchCatalogWithCache();
     const result = await fetchCatalogWithCache();
 
     expect(result.stale).toBe(true);
-    expect(result.data).toEqual([{ id: "1", title: "A" }]);
+    expect(result.data).toEqual([row()]);
     expect(result.syncedAt).toBeInstanceOf(Date);
   });
 
   it("only activates the offline fallback for transport failures, not caller cancellation", async () => {
     const cancellation = new Error("caller navigated away");
     vi.mocked(fetchCatalog)
-      .mockResolvedValueOnce([{ id: "1", title: "A" }]) // seed the cache
+      .mockResolvedValueOnce([row()]) // seed the cache
       .mockRejectedValueOnce(new ApiError("Network down", "unreachable"))
       .mockRejectedValueOnce(cancellation);
 
@@ -49,7 +80,7 @@ describe("fetchCatalogWithCache", () => {
     // A transport failure falls back to the cache and marks it stale.
     const stale = await fetchCatalogWithCache();
     expect(stale.stale).toBe(true);
-    expect(stale.data).toEqual([{ id: "1", title: "A" }]);
+    expect(stale.data).toEqual([row()]);
 
     // A caller cancellation is rethrown untouched — the cache must not mask it.
     await expect(fetchCatalogWithCache()).rejects.toBe(cancellation);
@@ -105,11 +136,11 @@ describe("fetchCatalogWithCache", () => {
     const fetchB = fetchCatalogWithCache(filters);
 
     // B resolves first with newer data.
-    resolveB([{ id: "B", title: "Newer" }]);
+    resolveB([row({ id: "B", title: "Newer" })]);
     await fetchB;
 
     // A resolves after with older data.
-    resolveA([{ id: "A", title: "Older" }]);
+    resolveA([row({ id: "A", title: "Older" })]);
     await fetchA;
 
     vi.useRealTimers();
@@ -118,12 +149,12 @@ describe("fetchCatalogWithCache", () => {
     const offline = await fetchCatalogWithCache(filters);
 
     expect(offline.stale).toBe(true);
-    expect(offline.data).toEqual([{ id: "B", title: "Newer" }]);
+    expect(offline.data).toEqual([row({ id: "B", title: "Newer" })]);
   });
 
   it("rethrows non-network errors even when cached data exists", async () => {
     vi.mocked(fetchCatalog)
-      .mockResolvedValueOnce([{ id: "1", title: "A" }])
+      .mockResolvedValueOnce([row()])
       .mockRejectedValueOnce(new ApiError("Forbidden", "http", 403));
 
     await fetchCatalogWithCache();
@@ -180,7 +211,7 @@ describe("fetchCatalogWithCache – filter equivalence", () => {
 
   it("shares the offline fallback between reordered filter objects", async () => {
     vi.mocked(fetchCatalog)
-      .mockResolvedValueOnce([{ id: "1", title: "A" }])
+      .mockResolvedValueOnce([row()])
       .mockRejectedValue(new ApiError("Network down", "unreachable"));
 
     // Seed the cache with one property order.
@@ -190,12 +221,12 @@ describe("fetchCatalogWithCache – filter equivalence", () => {
     const result = await fetchCatalogWithCache({ minPrice: "5", search: "q" });
 
     expect(result.stale).toBe(true);
-    expect(result.data).toEqual([{ id: "1", title: "A" }]);
+    expect(result.data).toEqual([row()]);
   });
 
   it('shares the offline fallback between explicit "all" and absent enum defaults', async () => {
     vi.mocked(fetchCatalog)
-      .mockResolvedValueOnce([{ id: "1", title: "A" }])
+      .mockResolvedValueOnce([row()])
       .mockRejectedValue(new ApiError("Network down", "unreachable"));
 
     // Seed with no enum filters.
@@ -208,7 +239,7 @@ describe("fetchCatalogWithCache – filter equivalence", () => {
     });
 
     expect(result.stale).toBe(true);
-    expect(result.data).toEqual([{ id: "1", title: "A" }]);
+    expect(result.data).toEqual([row()]);
   });
 });
 
@@ -221,7 +252,7 @@ describe("fetchCatalogWithCache – LRU eviction", () => {
   it("retains at most CACHE_MAX_ENTRIES snapshots after many unique searches", async () => {
     // Each call gets a unique response so every filter key is distinct.
     vi.mocked(fetchCatalog).mockImplementation((filters) =>
-      Promise.resolve([{ id: filters?.search ?? "none", title: "T" }]),
+      Promise.resolve([row({ id: filters?.search ?? "none", title: "T" })]),
     );
 
     // Fill the cache beyond the limit.
@@ -238,7 +269,7 @@ describe("fetchCatalogWithCache – LRU eviction", () => {
 
   it("evicts the least-recently-used entry when the limit is reached", async () => {
     vi.mocked(fetchCatalog).mockImplementation((filters) =>
-      Promise.resolve([{ id: filters?.search ?? "none", title: "T" }]),
+      Promise.resolve([row({ id: filters?.search ?? "none", title: "T" })]),
     );
 
     // Fill exactly to the limit.
@@ -260,10 +291,9 @@ describe("fetchCatalogWithCache – LRU eviction", () => {
   });
 
   it("retains the most-recent entry after eviction and serves it offline", async () => {
-    vi.mocked(fetchCatalog)
-      .mockImplementation((filters) =>
-        Promise.resolve([{ id: filters?.search ?? "none", title: "T" }]),
-      );
+    vi.mocked(fetchCatalog).mockImplementation((filters) =>
+      Promise.resolve([row({ id: filters?.search ?? "none", title: "T" })]),
+    );
 
     // Overflow the cache.
     for (let i = 0; i < CACHE_MAX_ENTRIES + 3; i++) {
@@ -277,7 +307,196 @@ describe("fetchCatalogWithCache – LRU eviction", () => {
     const offline = await fetchCatalogWithCache({ search: lastSearch });
 
     expect(offline.stale).toBe(true);
-    expect(offline.data).toEqual([{ id: lastSearch, title: "T" }]);
+    expect(offline.data).toEqual([row({ id: lastSearch, title: "T" })]);
+  });
+});
+
+describe("fetchCatalogWithCache – snapshot versioning", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  /** sessionStorage key for the unfiltered catalog bucket. */
+  const unfilteredKey = "synapsvault-catalog:";
+
+  it("stamps written snapshots with the current deployment's cache version", async () => {
+    vi.mocked(fetchCatalog).mockResolvedValue([row()]);
+
+    await fetchCatalogWithCache();
+
+    const raw = sessionStorage.getItem(unfilteredKey);
+    expect(raw).not.toBeNull();
+    const stored = JSON.parse(raw!) as { v?: string; data?: unknown[]; at?: number };
+    expect(stored.v).toBe(currentCacheVersion());
+    expect(stored.data).toEqual([row()]);
+    expect(typeof stored.at).toBe("number");
+  });
+
+  it("ignores stored snapshots written before snapshots carried a version", async () => {
+    const networkError = new ApiError("Network down", "unreachable");
+    vi.mocked(fetchCatalog).mockRejectedValue(networkError);
+    // Legacy envelope from an older build: data and timestamp, but no version.
+    sessionStorage.setItem(
+      unfilteredKey,
+      JSON.stringify({ data: [row()], at: Date.now() }),
+    );
+
+    await expect(fetchCatalogWithCache()).rejects.toBe(networkError);
+    expect(sessionStorage.getItem(unfilteredKey)).toBeNull();
+  });
+
+  it("ignores snapshots written against a different deployment target", async () => {
+    const networkError = new ApiError("Network down", "unreachable");
+    vi.mocked(fetchCatalog).mockRejectedValue(networkError);
+    const foreignVersion = catalogCacheVersion({
+      apiBase: "https://old-backend.example",
+      network: "mainnet",
+    });
+    sessionStorage.setItem(
+      unfilteredKey,
+      JSON.stringify({ v: foreignVersion, data: [row()], at: Date.now() }),
+    );
+
+    await expect(fetchCatalogWithCache()).rejects.toBe(networkError);
+    expect(sessionStorage.getItem(unfilteredKey)).toBeNull();
+  });
+
+  it("ignores snapshots whose rows no longer satisfy the consumed row shape", async () => {
+    const networkError = new ApiError("Network down", "unreachable");
+    vi.mocked(fetchCatalog).mockRejectedValue(networkError);
+    // Versioned envelope, but rows that predate the current required fields.
+    sessionStorage.setItem(
+      unfilteredKey,
+      JSON.stringify({
+        v: currentCacheVersion(),
+        data: [{ id: "1", title: "A" }],
+        at: Date.now(),
+      }),
+    );
+
+    await expect(fetchCatalogWithCache()).rejects.toBe(networkError);
+    expect(sessionStorage.getItem(unfilteredKey)).toBeNull();
+  });
+
+  it("overwrites foreign-version snapshots instead of treating them as newer", async () => {
+    // A snapshot from another deployment claims a far-future timestamp; it must
+    // not block the current build from storing its own successful response.
+    const foreignVersion = catalogCacheVersion({
+      apiBase: "https://old-backend.example",
+      network: "mainnet",
+    });
+    sessionStorage.setItem(
+      unfilteredKey,
+      JSON.stringify({ v: foreignVersion, data: [row()], at: Date.now() + 1_000_000 }),
+    );
+    vi.mocked(fetchCatalog).mockResolvedValue([row({ id: "fresh" })]);
+
+    await fetchCatalogWithCache();
+
+    const stored = JSON.parse(sessionStorage.getItem(unfilteredKey)!) as {
+      v?: string;
+      data?: unknown[];
+    };
+    expect(stored.v).toBe(currentCacheVersion());
+    expect(stored.data).toEqual([row({ id: "fresh" })]);
+  });
+
+  it("still serves offline a snapshot it wrote itself", async () => {
+    vi.mocked(fetchCatalog)
+      .mockResolvedValueOnce([row()])
+      .mockRejectedValueOnce(new ApiError("Network down", "unreachable"));
+
+    await fetchCatalogWithCache();
+
+    const offline = await fetchCatalogWithCache();
+    expect(offline.stale).toBe(true);
+    expect(offline.data).toEqual([row()]);
+  });
+});
+
+describe("fetchCatalogWithCache – snapshot expiry", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  const unfilteredKey = "synapsvault-catalog:";
+
+  function seedSnapshot(key: string, at: number): void {
+    sessionStorage.setItem(
+      key,
+      JSON.stringify({ v: currentCacheVersion(), data: [row()], at }),
+    );
+  }
+
+  it("serves a snapshot that is still within the TTL", async () => {
+    vi.mocked(fetchCatalog).mockRejectedValue(new ApiError("Network down", "unreachable"));
+    seedSnapshot(unfilteredKey, Date.now() - CACHE_TTL_MS + 60_000);
+
+    const offline = await fetchCatalogWithCache();
+
+    expect(offline.stale).toBe(true);
+    expect(offline.data).toEqual([row()]);
+    expect(sessionStorage.getItem(unfilteredKey)).not.toBeNull();
+  });
+
+  it("ignores and removes a snapshot older than the TTL", async () => {
+    const networkError = new ApiError("Network down", "unreachable");
+    vi.mocked(fetchCatalog).mockRejectedValue(networkError);
+    seedSnapshot(unfilteredKey, Date.now() - CACHE_TTL_MS - 60_000);
+
+    await expect(fetchCatalogWithCache()).rejects.toBe(networkError);
+    expect(sessionStorage.getItem(unfilteredKey)).toBeNull();
+  });
+
+  it("does not let an expired snapshot block storing a fresh response", async () => {
+    seedSnapshot(unfilteredKey, Date.now() - CACHE_TTL_MS - 60_000);
+    vi.mocked(fetchCatalog).mockResolvedValue([row({ id: "fresh" })]);
+
+    await fetchCatalogWithCache();
+
+    const stored = JSON.parse(sessionStorage.getItem(unfilteredKey)!) as {
+      v?: string;
+      data?: unknown[];
+    };
+    expect(stored.v).toBe(currentCacheVersion());
+    expect(stored.data).toEqual([row({ id: "fresh" })]);
+  });
+
+  it("prunes expired snapshots in other filter buckets on a successful fetch", async () => {
+    seedSnapshot("synapsvault-catalog:search=expired", Date.now() - CACHE_TTL_MS - 60_000);
+    seedSnapshot("synapsvault-catalog:search=recent", Date.now());
+    vi.mocked(fetchCatalog).mockResolvedValue([row()]);
+
+    await fetchCatalogWithCache();
+
+    expect(sessionStorage.getItem("synapsvault-catalog:search=expired")).toBeNull();
+    expect(sessionStorage.getItem("synapsvault-catalog:search=recent")).not.toBeNull();
+  });
+});
+
+describe("catalogCacheVersion", () => {
+  const deployment = { apiBase: "https://api.example", network: "testnet" };
+
+  it("is stable for the same deployment and row shape", () => {
+    expect(catalogCacheVersion(deployment)).toBe(catalogCacheVersion(deployment));
+    expect(catalogCacheVersion(deployment)).toContain(CATALOG_CACHE_ROW_SHAPE);
+  });
+
+  it("differs across deployment targets", () => {
+    expect(catalogCacheVersion(deployment)).not.toBe(
+      catalogCacheVersion({ apiBase: "https://other.example", network: deployment.network }),
+    );
+    expect(catalogCacheVersion(deployment)).not.toBe(
+      catalogCacheVersion({ apiBase: deployment.apiBase, network: "mainnet" }),
+    );
+  });
+
+  it("differs across row shapes, so schema changes invalidate stored snapshots", () => {
+    expect(catalogCacheVersion(deployment, "catalog-row:old")).not.toBe(
+      catalogCacheVersion(deployment, CATALOG_CACHE_ROW_SHAPE),
+    );
   });
 });
 
