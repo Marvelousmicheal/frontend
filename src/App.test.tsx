@@ -488,6 +488,33 @@ describe("App shareable preview links (#368)", () => {
     expect(window.location.search).toBe("");
   });
 
+  it("uses current preview metadata when checkout begins from a catalog listing (#410)", async () => {
+    vi.mocked(fetchCatalog).mockResolvedValue([
+      resource({
+        id: meta.id,
+        price: "5.00",
+        walletAddress: "GCATALOG",
+        accessUrl: "https://example.com/catalog",
+      }),
+    ]);
+    vi.mocked(fetchResourceMeta).mockResolvedValue({
+      ...meta,
+      price: "7.25",
+      publisherWallet: "GPREVIEW",
+      accessUrl: "https://example.com/preview",
+    });
+
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(await screen.findByRole("button", { name: /open preview/i }));
+    await user.click(await screen.findByRole("button", { name: "Buy 7.25 USDC" }));
+
+    expect(await screen.findByRole("heading", { name: "Buy resource" })).toBeInTheDocument();
+    expect(screen.getByText("7.25 USDC")).toBeInTheDocument();
+    expect(screen.getByTitle("GPREVIEW")).toBeInTheDocument();
+  });
+
   it("explains a removed listing and returns to the catalog", async () => {
     vi.mocked(fetchResourceMeta).mockRejectedValue(new ApiError("Not found", "http", 404));
     window.history.replaceState(null, "", "/?preview=gone");
