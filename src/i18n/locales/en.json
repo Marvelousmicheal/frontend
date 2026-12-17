@@ -510,6 +510,8 @@
     "view_registration": "View registration on Stellar Explorer ↗",
     "no_integrity": "No integrity anchor available for this resource.",
     "copy": "Copy",
+    "content_hash_copied": "Content hash copied to clipboard",
+    "content_hash_copy_failed": "Couldn't copy the content hash. Select the full hash above to copy it manually.",
     "copy_access_url": "Copy access URL",
     "copy_link": "Copy link",
     "link_copied": "Preview link copied to clipboard",

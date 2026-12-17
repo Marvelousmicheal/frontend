@@ -114,6 +114,7 @@ export function ResourcePreviewModal({
   onReturnToCatalog,
 }: ResourcePreviewModalProps) {
   const { t } = useTranslation();
+  const [copyStatus, setCopyStatus] = useState<"success" | "failure" | null>(null);
   // Fetch is initiated only when the modal mounts (i.e. when it opens), so
   // content is loaded on-demand, not before the modal is rendered (#310).
   const { status, data, error, errorObject, retry } = useAsync(
@@ -186,6 +187,19 @@ export function ResourcePreviewModal({
   const handleBackdropClick = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) {
       onClose();
+    }
+  };
+
+  const handleCopyContentHash = async (hash: string) => {
+    try {
+      if (typeof navigator.clipboard?.writeText !== "function") {
+        setCopyStatus("failure");
+        return;
+      }
+      await navigator.clipboard.writeText(hash);
+      setCopyStatus("success");
+    } catch {
+      setCopyStatus("failure");
     }
   };
 
@@ -366,15 +380,18 @@ export function ResourcePreviewModal({
                       </code>
                       <button
                         type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(data.contentHash ?? "");
-                        }}
+                        onClick={() => void handleCopyContentHash(data.contentHash ?? "")}
                         aria-label={t("preview.copy_content_hash")}
                         className="shrink-0 rounded px-1.5 py-0.5 text-xs font-medium text-accent-text hover:bg-accent-soft"
                       >
                         {t("preview.copy")}
                       </button>
                     </div>
+                    {copyStatus && (
+                      <p role="status" aria-live="polite" className="text-xs text-fg-muted">
+                        {t(copyStatus === "success" ? "preview.content_hash_copied" : "preview.content_hash_copy_failed")}
+                      </p>
+                    )}
                     {data.onchainStatus === "registered" && data.onchainTxHash && (
                       <ExplorerLink
                         type="tx"

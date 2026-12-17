@@ -475,6 +475,8 @@
     "view_registration": "Ver registro en Stellar Explorer ↗",
     "no_integrity": "No hay un ancla de integridad disponible para este recurso.",
     "copy": "Copiar",
+    "content_hash_copied": "Hash del contenido copiado al portapapeles",
+    "content_hash_copy_failed": "No se pudo copiar el hash del contenido. Seleccione el hash completo anterior para copiarlo manualmente.",
     "copy_access_url": "Copiar URL de acceso",
     "copy_link": "Copiar enlace",
     "link_copied": "Enlace de la vista previa copiado al portapapeles",
