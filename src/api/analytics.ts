@@ -31,11 +31,11 @@ export interface AnalyticsData {
   resources: ResourceStat[];
 }
 
-export async function fetchAnalytics(apiKey: string): Promise<AnalyticsData> {
+export async function fetchAnalytics(apiKey: string, signal?: AbortSignal): Promise<AnalyticsData> {
   return getJson<AnalyticsData>(
     "/publishers/me/analytics",
     "Failed to load analytics",
-    { headers: authHeaders(apiKey) },
+    { headers: authHeaders(apiKey), signal },
     hasKeys("summary", "resources"),
   );
 }

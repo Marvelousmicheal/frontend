@@ -5,7 +5,7 @@ export interface AgentActivity {
   resourceId?: string | null;
   resourceTitle: string;
   isOriginal: boolean;
-  confidence: number;
+  confidence: number | string | null;
   flags: string[];
   checkedAt: string;
 }
@@ -25,7 +25,7 @@ export interface AgentStatus {
     verified: number;
     rejected: number;
     totalEarned: string;
-    avgConfidence: string;
+    avgConfidence: string | number | null;
   };
   recentActivity: AgentActivity[];
 }

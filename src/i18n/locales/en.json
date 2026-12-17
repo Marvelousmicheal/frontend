@@ -131,6 +131,8 @@
     "open_resource_preview": "Open preview of {{title}}",
     "outcome_label": "Verification outcome: {{status}}",
     "confidence": "Confidence",
+    "confidence_unavailable": "Unavailable",
+    "avg_confidence_unavailable": "avg confidence unavailable",
     "approved_status": "approved",
     "rejected_status": "rejected",
     "statuses": {
