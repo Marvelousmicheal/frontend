@@ -279,12 +279,42 @@ export async function fetchLeaderboard(signal?: AbortSignal): Promise<Leaderboar
   return getJson<LeaderboardEntry[]>("/publishers/leaderboard", "Failed to fetch leaderboard", { signal }, isArray);
 }
 
+/**
+ * Minimal shape of a successful publish response. The server always returns at
+ * least these fields; the UI uses them to identify the new listing and choose
+ * the correct next-step message on the success screen.
+ */
+export interface PublishResult {
+  id: string;
+  title: string;
+  verificationStatus: string;
+  onchainStatus: string;
+}
+
+function isPublishResult(body: unknown): body is PublishResult {
+  if (typeof body !== "object" || body === null) return false;
+  const b = body as Record<string, unknown>;
+  return (
+    typeof b.id === "string" &&
+    typeof b.title === "string" &&
+    typeof b.verificationStatus === "string" &&
+    typeof b.onchainStatus === "string"
+  );
+}
+
+/**
+ * Maximum file size accepted by the backend (Supabase Storage default: 50 MB).
+ * Used for the pre-flight client-side check in the publish form so the creator
+ * sees a clear error without waiting for the upload to fail server-side.
+ */
+export const FILE_SIZE_LIMIT_BYTES = 50 * 1024 * 1024; // 50 MB
+
 export async function publishLinkResource(
   data: { title: string; description?: string; price: string; externalUrl: string },
   apiKey: string,
   signal?: AbortSignal,
   idempotencyKey?: string,
-): Promise<unknown> {
+): Promise<PublishResult> {
   let scheme: string;
   try {
     scheme = new URL(data.externalUrl).protocol;
@@ -300,7 +330,7 @@ export async function publishLinkResource(
     body: JSON.stringify(data),
     signal,
   });
-  return readJson(res, "Failed to publish resource");
+  return readJson(res, "Failed to publish resource", isPublishResult);
 }
 
 export async function publishFileResource(
@@ -308,14 +338,14 @@ export async function publishFileResource(
   apiKey: string,
   signal?: AbortSignal,
   idempotencyKey?: string,
-): Promise<unknown> {
+): Promise<PublishResult> {
   const res = await signedFetch("/resources", apiKey, {
     method: "POST",
     headers: withIdempotencyKey({ "x-api-key": apiKey }, idempotencyKey),
     body: formData,
     signal,
   });
-  return readJson(res, "Failed to publish resource");
+  return readJson(res, "Failed to publish resource", isPublishResult);
 }
 
 /**
