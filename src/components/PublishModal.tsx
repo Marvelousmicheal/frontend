@@ -1,6 +1,10 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { publishLinkResource, publishFileResource, type PublishResult, FILE_SIZE_LIMIT_BYTES } from "../api/resources.js";
+import React, { useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { publishLinkResource, publishFileResource } from "../api/resources.js";
+import { newIdempotencyKey } from "../lib/idempotency.js";
 import { useDialogA11y } from "../hooks/useDialogA11y.js";
 
 interface Props {
@@ -42,6 +46,31 @@ export function PublishModal({ apiKey, onClose, onPublished }: Props) {
   const [price, setPrice] = useState("");
   const [externalUrl, setExternalUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const submitInFlight = useRef(false);
+  const submissionRef = useRef<{ fingerprint: string; idempotencyKey: string } | null>(null);
+
+  /**
+   * One idempotency key per logical submission. Retries after a lost response
+   * reuse the original key so the backend returns the listing it already saved
+   * instead of creating a second one; editing the form starts a new submission.
+   */
+  function idempotencyKeyForSubmission(): string {
+    const fingerprint = [
+      publishType,
+      title,
+      description,
+      price,
+      publishType === "link"
+        ? externalUrl
+        : file
+          ? `${file.name}:${file.size}:${file.lastModified}`
+          : "",
+    ].join("\u0000");
+    if (!submissionRef.current || submissionRef.current.fingerprint !== fingerprint) {
+      submissionRef.current = { fingerprint, idempotencyKey: newIdempotencyKey() };
+    }
+    return submissionRef.current.idempotencyKey;
+  }
 
   const titleRef = useRef<HTMLInputElement>(null);
   const priceRef = useRef<HTMLInputElement>(null);
@@ -92,6 +121,8 @@ export function PublishModal({ apiKey, onClose, onPublished }: Props) {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setApiError("");
+    if (submitInFlight.current || step === "submitting") return;
+    setErrorMsg("");
 
     const { errors, firstErrorRef } = validate();
     if (Object.keys(errors).length > 0) {
@@ -110,6 +141,15 @@ export function PublishModal({ apiKey, onClose, onPublished }: Props) {
       typeof crypto !== "undefined" && "randomUUID" in crypto
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    if (publishType === "link" && !isValidHttpUrl(externalUrl)) {
+      setErrorMsg(t("publish.invalid_url"));
+      setStep("error");
+      return;
+    }
+    const idempotencyKey = idempotencyKeyForSubmission();
+
+    submitInFlight.current = true;
+    setStep("submitting");
 
     try {
       let result: PublishResult;
@@ -134,6 +174,8 @@ export function PublishModal({ apiKey, onClose, onPublished }: Props) {
       onPublished();
     } catch (err) {
       setApiError(
+      submitInFlight.current = false;
+      setErrorMsg(
         err instanceof Error
           ? err.message
           : t("publish.generic_error"),
