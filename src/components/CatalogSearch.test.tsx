@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { CatalogSearch } from "./CatalogSearch.js";
 import type { CatalogFilters } from "../api/resources.js";
@@ -45,6 +45,26 @@ describe("CatalogSearch", () => {
     await userEvent.type(input, "9");
 
     expect(onChange).toHaveBeenCalledWith({ maxPrice: "9" });
+  });
+
+  it("trims price filters and converts locale decimals to API format", () => {
+    const { onChange } = renderComponent();
+
+    fireEvent.change(screen.getByLabelText("Minimum price in USDC"), {
+      target: { value: " 0,0000001 " },
+    });
+
+    expect(onChange).toHaveBeenCalledWith({ minPrice: "0.0000001" });
+  });
+
+  it("accepts the maximum supported USDC decimal precision", () => {
+    const { onChange } = renderComponent();
+
+    fireEvent.change(screen.getByLabelText("Maximum price in USDC"), {
+      target: { value: "1.2345678" },
+    });
+
+    expect(onChange).toHaveBeenCalledWith({ maxPrice: "1.2345678" });
   });
 
   it("emits updated filters when the verification status select changes", async () => {
