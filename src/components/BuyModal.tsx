@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useBuyResource } from "../hooks/useBuyResource.js";
+import { useDialogKeyboard } from "../hooks/useDialogKeyboard.js";
 import { FREIGHTER_INSTALL_URL } from "../lib/freighter.js";
 import { safeExternalUrl } from "../lib/safeExternalUrl.js";
 import { formatPrice, shortAddress } from "./ResourceCard.js";
@@ -44,15 +45,8 @@ export function BuyModal({
   const { t } = useTranslation();
   const { status, result, error, buy, reset } = useBuyResource(walletAddress);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const displayPrice = formatPrice(price);
   const safeResultUrl = result?.url ? safeExternalUrl(result.url) : null;
-
-  useEffect(() => {
-    previousFocusRef.current = document.activeElement as HTMLElement;
-    dialogRef.current?.focus();
-    return () => previousFocusRef.current?.focus();
-  }, []);
 
   // Block close mid-payment so a half-signed flow isn't abandoned silently.
   const handleClose = () => {
@@ -61,16 +55,11 @@ export function BuyModal({
     onClose();
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // Mirror handleClose: don't allow Escape to abandon an in-flight payment.
-      if (e.key !== "Escape" || status === "paying") return;
-      reset();
-      onClose();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [status, reset, onClose]);
+  // Use shared dialog keyboard behavior with payment block
+  useDialogKeyboard(dialogRef, {
+    onClose: handleClose,
+    canClose: () => status !== "paying",
+  });
 
   return (
     <div

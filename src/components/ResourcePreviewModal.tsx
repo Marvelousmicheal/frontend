@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useCallback, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { fetchResourceMeta } from "../api/resources.js";
 import { useAsync } from "../hooks/useAsync.js";
+import { useDialogKeyboard } from "../hooks/useDialogKeyboard.js";
 import { ErrorBanner } from "./ErrorBanner.js";
 import { ExplorerLink } from "./ExplorerLink.js";
 
@@ -105,64 +106,9 @@ export function ResourcePreviewModal({
   );
 
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Focus management
-  useEffect(() => {
-    previousFocusRef.current = document.activeElement as HTMLElement;
-    if (dialogRef.current) {
-      dialogRef.current.focus();
-    }
-    return () => {
-      if (previousFocusRef.current) {
-        previousFocusRef.current.focus();
-      }
-    };
-  }, []);
-
-  // Escape key handler
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
-  // Focus trap
-  const handleTabKey = useCallback((e: React.KeyboardEvent) => {
-    if (e.key !== "Tab") return;
-    if (!dialogRef.current) return;
-
-    const focusableElements = dialogRef.current.querySelectorAll<HTMLElement>(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    );
-    const firstElement = focusableElements[0];
-    const lastElement = focusableElements[focusableElements.length - 1];
-
-    if (e.shiftKey) {
-      if (document.activeElement === firstElement || document.activeElement === dialogRef.current) {
-        lastElement?.focus();
-        e.preventDefault();
-      }
-    } else {
-      if (document.activeElement === lastElement) {
-        firstElement?.focus();
-        e.preventDefault();
-      }
-    }
-  }, []);
-
-  // Lock body scroll
-  useEffect(() => {
-    const originalStyle = window.getComputedStyle(document.body).overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = originalStyle;
-    };
-  }, []);
+  // Use shared dialog keyboard behavior
+  useDialogKeyboard(dialogRef, { onClose });
 
   const handleBackdropClick = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) {
@@ -182,7 +128,6 @@ export function ResourcePreviewModal({
         aria-labelledby="preview-title"
         aria-describedby={data?.description ? "preview-desc" : undefined}
         tabIndex={-1}
-        onKeyDown={handleTabKey}
         className="relative w-full h-full max-w-none overflow-y-auto rounded-none bg-surface-raised p-4 shadow-xl outline-none sm:h-auto sm:max-w-lg sm:rounded-2xl sm:p-6"
       >
         <div className="mb-4 flex items-center justify-between">
