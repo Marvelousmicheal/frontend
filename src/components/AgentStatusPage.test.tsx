@@ -64,6 +64,34 @@ describe("AgentStatusPage (#221)", () => {
     await waitFor(() => expect(screen.getByText(/no verifications yet/i)).toBeInTheDocument());
   });
 
+  it("shows a separate unavailable state when the agent is unhealthy and has no activity", async () => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      agent: { ...mockStatus.agent, status: "offline" },
+      recentActivity: [],
+    });
+    render(<AgentStatusPage />);
+
+    await waitFor(() => expect(screen.getByText(/agent is currently unavailable/i)).toBeInTheDocument());
+    expect(screen.queryByText(/no verifications yet/i)).not.toBeInTheDocument();
+  });
+
+  it("links activity with resource IDs to a preview and exposes outcome labels", async () => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      recentActivity: [
+        { ...mockStatus.recentActivity[0], resourceId: "resource-1" },
+        { ...mockStatus.recentActivity[0], id: "v2", resourceId: null, isOriginal: false },
+      ],
+    });
+    render(<AgentStatusPage />);
+
+    const previewLink = await screen.findByRole("link", { name: "Open preview of Atlas of Stellar Networks" });
+    expect(previewLink).toHaveAttribute("href", expect.stringContaining("?preview=resource-1"));
+    expect(screen.getByRole("group", { name: "Verification outcome: approved" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Verification outcome: rejected" })).toBeInTheDocument();
+  });
+
   it("shows an error state with retry when the request fails", async () => {
     vi.mocked(fetchAgentStatus).mockRejectedValue(new Error("network down"));
     render(<AgentStatusPage />);

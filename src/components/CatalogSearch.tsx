@@ -46,6 +46,10 @@ function isFiltered(filters: CatalogFilters): boolean {
   );
 }
 
+function normalizePriceFilter(value: string): string {
+  return value.trim().replace(",", ".");
+}
+
 // ---------------------------------------------------------------------------
 // CatalogSearch
 // ---------------------------------------------------------------------------
@@ -280,24 +284,22 @@ export function CatalogSearch({
 
         <div className="synapse-search__price">
           <input
-            type="number"
+            type="text"
             aria-label={t("catalog.min_price_label")}
             placeholder={t("catalog.min_price_placeholder")}
-            min="0"
-            step="0.01"
+            inputMode="decimal"
             value={filters.minPrice ?? ""}
-            onChange={(e) => onChange({ ...filters, minPrice: e.target.value })}
+            onChange={(e) => onChange({ ...filters, minPrice: normalizePriceFilter(e.target.value) })}
             className="synapse-input"
           />
           <span aria-hidden="true">–</span>
           <input
-            type="number"
+            type="text"
             aria-label={t("catalog.max_price_label")}
             placeholder={t("catalog.max_price_placeholder")}
-            min="0"
-            step="0.01"
+            inputMode="decimal"
             value={filters.maxPrice ?? ""}
-            onChange={(e) => onChange({ ...filters, maxPrice: e.target.value })}
+            onChange={(e) => onChange({ ...filters, maxPrice: normalizePriceFilter(e.target.value) })}
             className="synapse-input"
           />
           <span className="synapse-search__unit">USDC</span>
