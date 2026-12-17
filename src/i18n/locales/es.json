@@ -128,6 +128,8 @@
     "refresh": "Actualizar",
     "no_verifications": "Aún no hay verificaciones. La actividad aparecerá aquí cuando el agente procese su primera solicitud.",
     "confidence": "Confianza",
+    "confidence_unavailable": "No disponible",
+    "avg_confidence_unavailable": "confianza media no disponible",
     "approved_status": "aprobado",
     "rejected_status": "rechazado",
     "statuses": {

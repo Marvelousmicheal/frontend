@@ -71,4 +71,37 @@ describe("AgentStatusPage (#221)", () => {
     await waitFor(() => expect(screen.getByText(/network down/i)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
   });
+
+  it("keeps valid zero and full confidence values distinct", async () => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      stats: { ...mockStatus.stats, avgConfidence: "1" },
+      recentActivity: [
+        { ...mockStatus.recentActivity[0], id: "zero", confidence: 0 },
+        { ...mockStatus.recentActivity[0], id: "full", confidence: 1 },
+      ],
+    });
+    render(<AgentStatusPage />);
+
+    await waitFor(() => expect(screen.getByText("avg confidence 100%")).toBeInTheDocument());
+    expect(screen.getByText("0%")).toBeInTheDocument();
+    expect(screen.getByText("100%")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["malformed", "0.88oops"],
+    ["above range", "101"],
+    ["below range", "-1"],
+    ["null", null],
+  ])("explains unavailable %s confidence values", async (_description, confidence) => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      stats: { ...mockStatus.stats, avgConfidence: confidence },
+      recentActivity: [{ ...mockStatus.recentActivity[0], confidence }],
+    });
+    render(<AgentStatusPage />);
+
+    await waitFor(() => expect(screen.getByText("avg confidence unavailable")).toBeInTheDocument());
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+  });
 });

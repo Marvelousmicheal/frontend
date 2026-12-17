@@ -9,11 +9,14 @@ import { StatCard, formatCount, timeAgo } from "./StatCard.js";
 
 const HEALTHY_STATUSES = new Set(["active", "online", "healthy", "ok", "running"]);
 
-/** "0.88" or 88 → 88; values above 1 are taken as already being a percentage. */
-function toPercent(value: string | number): number | null {
-  const n = typeof value === "number" ? value : Number.parseFloat(value);
+/** "0.88" or 88 → 88; malformed or out-of-range values are unavailable. */
+function toPercent(value: unknown): number | null {
+  if (typeof value === "string" && !/^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*$/.test(value)) return null;
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return null;
-  return Math.round(n <= 1 ? n * 100 : n);
+  const percent = n <= 1 ? n * 100 : n;
+  return percent >= 0 && percent <= 100 ? Math.round(percent) : null;
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -114,7 +117,7 @@ export function AgentStatusPage() {
           value={stats.totalEarned}
           unit="USDC"
           tone="accent"
-          note={avgConfidence !== null ? t("agent.avg_confidence", { percent: avgConfidence }) : undefined}
+          note={avgConfidence !== null ? t("agent.avg_confidence", { percent: avgConfidence }) : t("agent.avg_confidence_unavailable")}
         />
       </div>
 
@@ -151,7 +154,7 @@ export function AgentStatusPage() {
 
 function ActivityRow({ activity: a }: { activity: AgentActivity }) {
   const { t } = useTranslation();
-  const confidence = toPercent(a.confidence) ?? 0;
+  const confidence = toPercent(a.confidence);
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
       <span
@@ -183,12 +186,12 @@ function ActivityRow({ activity: a }: { activity: AgentActivity }) {
         <div className="h-1.5 w-16 overflow-hidden rounded-full bg-surface-sunken" aria-hidden="true">
           <div
             className={`h-full rounded-full ${a.isOriginal ? "bg-success" : "bg-danger"}`}
-            style={{ width: `${Math.min(100, confidence)}%` }}
+            style={{ width: `${confidence ?? 0}%` }}
           />
         </div>
-        <span className="w-9 text-right text-xs tabular-nums text-fg-muted">
+        <span className="min-w-[2.25rem] text-right text-xs tabular-nums text-fg-muted">
           <span className="sr-only">{t("agent.confidence")} </span>
-          {confidence}%
+          {confidence === null ? t("agent.confidence_unavailable") : `${confidence}%`}
         </span>
       </div>
 

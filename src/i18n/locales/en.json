@@ -128,6 +128,8 @@
     "refresh": "Refresh",
     "no_verifications": "No verifications yet. Activity will appear here once the agent processes its first request.",
     "confidence": "Confidence",
+    "confidence_unavailable": "Unavailable",
+    "avg_confidence_unavailable": "avg confidence unavailable",
     "approved_status": "approved",
     "rejected_status": "rejected",
     "statuses": {
