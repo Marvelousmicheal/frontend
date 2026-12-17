@@ -1,13 +1,101 @@
 import type { CatalogFilters } from "../api/resources.js";
-import { fetchCatalog } from "../api/resources.js";
+import { fetchCatalog, CATALOG_ROW_STRING_FIELDS, isUsableCatalogRow } from "../api/resources.js";
 import { ApiError } from "../api/http.js";
+import { API_BASE, STELLAR_NETWORK } from "./config.js";
 
 const CACHE_PREFIX = "synapsvault-catalog:";
 /** Manifest key that stores the LRU index. Must not start with CACHE_PREFIX. */
 const INDEX_KEY = "synapsvault-catalog";
 
+/** Envelope format revision; bump when the stored snapshot layout changes. */
+const CACHE_ENVELOPE_REVISION = 2;
+
+/**
+ * Descriptor of the row shape cached snapshots must still satisfy when they are
+ * read back. Derived from the fields the catalog UI consumes, so adding a
+ * required field automatically invalidates snapshots written by older builds.
+ */
+export const CATALOG_CACHE_ROW_SHAPE = `${CATALOG_ROW_STRING_FIELDS.join("+")}+listed:boolean`;
+
+/**
+ * Cache snapshot version for the current deployment. Snapshots written by a
+ * build with a different backend target, Stellar network or row-shape contract
+ * are treated as incompatible and never served.
+ */
+export function catalogCacheVersion(
+  deployment: { apiBase: string; network: string },
+  rowShape: string = CATALOG_CACHE_ROW_SHAPE,
+): string {
+  return [CACHE_ENVELOPE_REVISION, deployment.apiBase, deployment.network, rowShape].join("|");
+}
+
+function currentCacheVersion(): string {
+  return catalogCacheVersion({ apiBase: API_BASE, network: STELLAR_NETWORK });
+}
+
+interface StoredSnapshot {
+  data: unknown[];
+  at: number;
+}
+
+/**
+ * Parse and validate a stored snapshot for the given version. Returns null for
+ * corrupt JSON, foreign versions (other deployments, older envelope or row
+ * shapes), rows that no longer satisfy the usable-row contract, and snapshots
+ * older than the cache TTL.
+ */
+function parseStoredSnapshot(
+  raw: string,
+  version: string,
+  now: number = Date.now(),
+): StoredSnapshot | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null || !("v" in parsed)) return null;
+    if ((parsed as { v?: unknown }).v !== version) return null;
+    if (!("at" in parsed) || typeof (parsed as { at?: unknown }).at !== "number") return null;
+    const at = (parsed as { at: number }).at;
+    if (!Number.isFinite(at)) return null;
+    if (now - at > CACHE_TTL_MS) return null;
+    if (!("data" in parsed) || !Array.isArray((parsed as { data?: unknown }).data)) return null;
+    if (!(parsed as { data: unknown[] }).data.every(isUsableCatalogRow)) return null;
+    return { data: (parsed as { data: unknown[] }).data, at };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Drop every catalog snapshot that can no longer be served: corrupt, written by
+ * another deployment or row shape, or older than the TTL. Called after a
+ * successful fetch so stale entries do not linger in storage.
+ */
+function pruneUnusableEntries(now: number = Date.now()): void {
+  try {
+    const unusable: string[] = [];
+    const version = currentCacheVersion();
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const key = sessionStorage.key(i);
+      if (!key || !key.startsWith(CACHE_PREFIX)) continue;
+      const raw = sessionStorage.getItem(key);
+      if (raw && parseStoredSnapshot(raw, version, now)) continue;
+      unusable.push(key);
+    }
+    for (const key of unusable) {
+      try { sessionStorage.removeItem(key); } catch { /* Best effort. */ }
+    }
+  } catch { /* Best effort — pruning must never fail the fetch. */ }
+}
+
 /** Maximum number of distinct filter-key snapshots kept in sessionStorage. */
 export const CACHE_MAX_ENTRIES = 20;
+
+/**
+ * How long an offline snapshot stays servable. Older listings are withheld
+ * because their prices and availability can no longer be trusted for a
+ * purchase; the snapshot is dropped instead of served.
+ */
+export const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface CatalogFetchResult {
   data: unknown[];
@@ -94,31 +182,25 @@ export async function fetchCatalogWithCache(
 ): Promise<CatalogFetchResult> {
   const key = cacheKey(filters);
   const canonical = canonicalFilterKey(filters);
+  const version = currentCacheVersion();
   const startedAt = Date.now();
   try {
     const data = await fetchCatalog(filters, signal);
     try {
       // Only overwrite the cache when this response is at least as recent as
       // what is already stored. A slow request that resolves after a faster one
-      // must not replace the newer snapshot.
+      // must not replace the newer snapshot. Snapshots from another deployment
+      // or row shape are incompatible and never count as existing data.
       let existingAt = 0;
       const existing = sessionStorage.getItem(key);
       if (existing) {
-        try {
-          const parsed: unknown = JSON.parse(existing);
-          if (
-            typeof parsed === "object" &&
-            parsed !== null &&
-            "at" in parsed &&
-            typeof parsed.at === "number"
-          ) {
-            existingAt = parsed.at;
-          }
-        } catch { /* Corrupt — treat as missing. */ }
+        const stored = parseStoredSnapshot(existing, version);
+        if (stored) existingAt = stored.at;
       }
-      if (startedAt >= existingAt) {
-        sessionStorage.setItem(key, JSON.stringify({ data, at: startedAt }));
+      if (startedAt >= existingAt && data.every(isUsableCatalogRow)) {
+        sessionStorage.setItem(key, JSON.stringify({ v: version, data, at: startedAt }));
         touchIndex(canonical);
+        pruneUnusableEntries(startedAt);
       }
     } catch {
       // Caching is best-effort: a full or unavailable store must not fail the fetch.
@@ -131,22 +213,12 @@ export async function fetchCatalogWithCache(
     let raw: string | null;
     try { raw = sessionStorage.getItem(key); } catch { throw err; }
     if (raw) {
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (
-          typeof parsed === "object" &&
-          parsed !== null &&
-          "data" in parsed &&
-          Array.isArray(parsed.data) &&
-          "at" in parsed &&
-          typeof parsed.at === "number" &&
-          Number.isFinite(parsed.at)
-        ) {
-          return { data: parsed.data, stale: true, syncedAt: new Date(parsed.at) };
-        }
-      } catch {
-        // Corrupt cache entries must never mask the original network error.
+      const stored = parseStoredSnapshot(raw, version);
+      if (stored) {
+        return { data: stored.data, stale: true, syncedAt: new Date(stored.at) };
       }
+      // Corrupt or incompatible cache entries must never mask the original
+      // network error, and are dropped so they cannot resurface later.
       try { sessionStorage.removeItem(key); } catch { /* Best effort. */ }
     }
     throw err;
