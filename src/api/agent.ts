@@ -2,6 +2,7 @@ import { getJson, hasKeys } from "./http.js";
 
 export interface AgentActivity {
   id: string;
+  resourceId?: string | null;
   resourceTitle: string;
   isOriginal: boolean;
   confidence: number | string | null;

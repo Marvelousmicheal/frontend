@@ -6,6 +6,7 @@ import { ErrorBanner } from "./ErrorBanner.js";
 import { ExplorerLink } from "./ExplorerLink.js";
 import { formatPrice, shortAddress } from "./ResourceCard.js";
 import { StatCard, formatCount, timeAgo } from "./StatCard.js";
+import { buildPreviewLink } from "../lib/previewLink.js";
 
 const HEALTHY_STATUSES = new Set(["active", "online", "healthy", "ok", "running"]);
 
@@ -138,7 +139,7 @@ export function AgentStatusPage() {
         </div>
         {recentActivity.length === 0 ? (
           <p className="px-5 py-10 text-center text-sm text-fg-subtle">
-            {t("agent.no_verifications")}
+            {healthy ? t("agent.no_verifications") : t("agent.unavailable")}
           </p>
         ) : (
           <ul role="list" className="divide-y divide-line">
@@ -155,6 +156,8 @@ export function AgentStatusPage() {
 function ActivityRow({ activity: a }: { activity: AgentActivity }) {
   const { t } = useTranslation();
   const confidence = toPercent(a.confidence);
+  const confidence = toPercent(a.confidence) ?? 0;
+  const resourceId = a.resourceId?.trim();
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap sm:px-5">
       <span
@@ -169,7 +172,19 @@ function ActivityRow({ activity: a }: { activity: AgentActivity }) {
       </span>
 
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-fg">{a.resourceTitle}</p>
+        <p className="truncate text-sm font-medium text-fg">
+          {resourceId ? (
+            <a
+              href={buildPreviewLink(resourceId)}
+              aria-label={t("agent.open_resource_preview", { title: a.resourceTitle })}
+              className="text-accent-text hover:underline"
+            >
+              {a.resourceTitle}
+            </a>
+          ) : (
+            a.resourceTitle
+          )}
+        </p>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-fg-subtle">
           <time dateTime={a.checkedAt} title={new Date(a.checkedAt).toLocaleString()}>
             {timeAgo(a.checkedAt)}
@@ -196,6 +211,10 @@ function ActivityRow({ activity: a }: { activity: AgentActivity }) {
       </div>
 
       <span
+        role="group"
+        aria-label={t("agent.outcome_label", {
+          status: t(a.isOriginal ? "agent.approved_status" : "agent.rejected_status"),
+        })}
         className={`synapse-tag w-[5.5rem] justify-center ${a.isOriginal ? "synapse-tag--success" : "synapse-tag--danger"}`}
       >
         {a.isOriginal ? t("agent.approved_status") : t("agent.rejected_status")}
