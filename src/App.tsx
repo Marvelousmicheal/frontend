@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useCallback, useEffect, useRef, lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { Toast } from "./components/Toast.js";
+import { ServiceWorkerUpdatePrompt } from "./components/ServiceWorkerUpdatePrompt.js";
 import { ResourceGridSkeleton } from "./components/ResourceCardSkeleton.js";
 import { ErrorBanner } from "./components/ErrorBanner.js";
 import { CatalogStaleBanner } from "./components/CatalogStaleBanner.js";
@@ -11,14 +12,21 @@ import { ErrorBoundary } from "./components/ErrorBoundary.js";
 import { useTheme } from "./hooks/useTheme.js";
 import { useAsync } from "./hooks/useAsync.js";
 import { useCatalog } from "./hooks/useCatalog.js";
+import { useCatalogSync } from "./hooks/useCatalogSync.js";
 import { useDebouncedValue } from "./hooks/useDebouncedValue.js";
 import { useWalletConnection } from "./hooks/useWalletConnection.js";
 import { useKeyboardShortcuts, type ShortcutMap } from "./hooks/useKeyboardShortcuts.js";
 import { fetchRegistryStatus } from "./api/resources.js";
 import type { CatalogFilters } from "./api/resources.js";
+import { retryAfterMsFrom } from "./api/http.js";
+import { lowestPrice, priceOf, sameFilters } from "./lib/catalog.js";
+import { buildPreviewLink, readPreviewId, syncPreviewId } from "./lib/previewLink.js";
 import { loadLocale } from "./i18n/config.js";
+import { authenticateWithWallet, getSessionToken, getSessionAddress, clearSession, authState, isSessionCompatibleWithWallet } from "./lib/session.js";
+import { sessionApi } from "./api/session.js";
+import { loadFreighter } from "./lib/freighter.js";
 import { STELLAR_NETWORK } from "./lib/config.js";
-import { FREIGHTER_INSTALL_URL } from "./lib/freighter.js";
+import { FREIGHTER_INSTALL_URL, FREIGHTER_NOT_FOUND_CODE } from "./lib/freighter.js";
 
 export type { Resource };
 
@@ -39,9 +47,12 @@ type ActiveModal =
   | { kind: "editPrice";          resource: Resource }
   | { kind: "transferOwnership";  resource: Resource }
   | { kind: "register";           resource: Resource }
-  | { kind: "preview";            resource: Resource }
-  | { kind: "buy";                resource: Resource }
+  | { kind: "preview";            resourceId: string }
+  | { kind: "buy";                resource: Pick<Resource, "title" | "price" | "walletAddress" | "accessUrl"> }
   | null;
+
+/** A creator edit confirmed at `at` (ms since epoch), shown until the catalog catches up. */
+interface ConfirmedEdit { id: string; at: number; patch: Partial<Resource> }
 
 type Tab = "catalog" | "dashboard" | "analytics" | "leaderboard" | "purchases" | "agent";
 type SortKey = "featured" | "price_asc" | "price_desc" | "title";
@@ -52,11 +63,6 @@ const SORT_OPTIONS: { value: SortKey; labelKey: string }[] = [
   { value: "price_desc", labelKey: "catalog.sort_price_desc" },
   { value: "title", labelKey: "catalog.sort_title" },
 ];
-
-const priceOf = (r: Resource) => {
-  const n = Number.parseFloat(r.price);
-  return Number.isFinite(n) ? n : Number.POSITIVE_INFINITY;
-};
 
 /** Client-side ordering; "featured" keeps the server's order. */
 function sortResources(list: Resource[], sort: SortKey): Resource[] {
@@ -143,10 +149,16 @@ function LazyModalFallback() {
    App
 ═══════════════════════════════════════════════════════════════════════════ */
 export default function App() {
-  const [activeModal, setActiveModal]   = useState<ActiveModal>(null);
-  const [toast, setToast]               = useState<{ message: string; fallbackUrl?: string } | null>(null);
+  const [activeModal, setActiveModal]   = useState<ActiveModal>(() => {
+    // A shared link (?preview=<id>) opens its preview over the catalog.
+    const resourceId = readPreviewId();
+    return resourceId ? { kind: "preview", resourceId } : null;
+  });
+  const [toast, setToast]               = useState<{ id: number; message: string; fallbackUrl?: string } | null>(null);
+  /** Monotonic counter so consecutive identical notifications still get a fresh toast identity. */
+  const toastIdRef                     = useRef(0);
   const [filters, setFilters]           = useState<CatalogFilters>(DEFAULT_FILTERS);
-  const [overrides, setOverrides]       = useState<Record<string, Partial<Resource>>>({});
+  const [edits, setEdits]               = useState<ConfirmedEdit[]>([]);
   const [tab, setTab]                   = useState<Tab>("catalog");
   const [showPublish, setShowPublish]   = useState(false);
   const [sidebarOpen, setSidebarOpen]   = useState(false);
@@ -155,15 +167,26 @@ export default function App() {
   /** Last catalog fetched with no filters: drives "N of TOTAL" and the hero stats. */
   const [unfiltered, setUnfiltered]     = useState<Resource[] | null>(null);
   /** id → title for every resource seen, so Purchases can name what was bought. */
-  const resourceTitlesRef               = useRef<Record<string, string>>({});
+  const [resourceTitles, setResourceTitles] = useState<Record<string, string>>({});
   const searchInputRef                  = useRef<HTMLInputElement>(null);
+  const menuButtonRef                   = useRef<HTMLButtonElement>(null);
   const { theme, toggleTheme }          = useTheme();
   const wallet                          = useWalletConnection();
   const { t, i18n }                     = useTranslation();
   /** Session token obtained via wallet-signature login; gates creator features. */
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [sessionToken, setSessionToken] = useState<string | null>(() => getSessionToken());
+  const [sessionAddress, setSessionAddress] = useState<string | null>(() => getSessionAddress());
   const [signingIn, setSigningIn]       = useState(false);
-  const isAuthenticated                 = Boolean(sessionToken);
+  const awaitingWalletRestore           = Boolean(sessionAddress) && wallet.status === "restoring";
+  const isAuthenticated                 = Boolean(sessionToken) && isSessionCompatibleWithWallet(wallet.address) && !awaitingWalletRestore;
+  useEffect(() => authState.subscribe((state) => {
+    setSessionToken(state.token);
+    setSessionAddress(state.address);
+  }), []);
+  useEffect(() => {
+    if (!sessionToken || !sessionAddress || !wallet.address) return;
+    if (wallet.address !== sessionAddress) clearSession();
+  }, [sessionToken, sessionAddress, wallet.address]);
 
   /* catalog — debounced so typing doesn't fire a request per keystroke */
   const debouncedFilters = useDebouncedValue(filters, 250);
@@ -171,80 +194,114 @@ export default function App() {
     status: resourcesStatus,
     data: rawResources,
     error: resourcesError,
+    errorObject: resourcesErrorObject,
     retry: retryResources,
     stale: catalogStale,
     syncedAt: catalogSyncedAt,
     loadedFilters,
+    requestedAt,
   } = useCatalog<Resource>(debouncedFilters);
+  const announcePublish = useCatalogSync(retryResources);
 
   /* registry stats */
   const { data: registryData } = useAsync(() => fetchRegistryStatus(), []);
 
   const resources = useMemo((): Resource[] => {
     if (!rawResources) return [];
-    return rawResources.map((r) => ({ ...r, ...(overrides[r.id] ?? {}) }));
-  }, [rawResources, overrides]);
+
+    // Only a response requested after an edit was confirmed supersedes it; one
+    // already in flight at that point can still carry the old values.
+    const pending = edits.filter((edit) => edit.at >= requestedAt);
+    return rawResources.map((r) =>
+      pending.reduce((row, edit) => (edit.id === r.id ? { ...row, ...edit.patch } : row), r));
+  }, [rawResources, edits, requestedAt]);
 
   useEffect(() => {
     if (resourcesStatus !== "success" || !loadedFilters || hasActiveFilters(loadedFilters)) return;
+    // Retain the last unfiltered response across subsequent filtered searches.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setUnfiltered(resources);
   }, [resourcesStatus, loadedFilters, resources]);
 
   useEffect(() => {
-    for (const r of resources) resourceTitlesRef.current[r.id] = r.title;
+    // Remember titles from prior pages for purchase receipt labels.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setResourceTitles((prev) => {
+      const updated = { ...prev };
+      for (const r of resources) updated[r.id] = r.title;
+      return updated;
+    });
   }, [resources]);
 
   const sortedResources = useMemo(() => sortResources(resources, sort), [resources, sort]);
 
   const heroStats = useMemo(() => {
     const list = unfiltered ?? resources;
-    const prices = list.map(priceOf).filter(Number.isFinite);
-    const lowest = prices.length ? list.find((r) => priceOf(r) === Math.min(...prices))?.price ?? null : null;
     return {
       listings: list.length,
       verified: list.filter((r) => r.verificationStatus === "verified").length,
-      lowest,
+      lowest: lowestPrice(list),
     };
   }, [unfiltered, resources]);
 
   const applyOverride = useCallback((id: string, patch: Partial<Resource>) => {
-    setOverrides((prev) => ({ ...prev, [id]: { ...(prev[id] ?? {}), ...patch } }));
-  }, []);
+    const at = Date.now();
+    setEdits((prev) => [...prev.filter((edit) => edit.at >= requestedAt), { id, at, patch }]);
+  }, [requestedAt]);
 
   const closeModal = useCallback(() => setActiveModal(null), []);
+
+  // Keep the address bar shareable while a preview is open, and clean after it closes.
+  const previewId = activeModal?.kind === "preview" ? activeModal.resourceId : null;
+  useEffect(() => syncPreviewId(previewId), [previewId]);
   const dismissToast = useCallback(() => setToast(null), []);
   const closeShortcutsHelp = useCallback(() => setShowShortcutsHelp(false), []);
 
-  const handleCopyUrl = useCallback(async (url: string) => {
+  /** Show a toast with a fresh identity so its dismissal timer restarts every time. */
+  const showToast = useCallback((message: string, fallbackUrl?: string) => {
+    toastIdRef.current += 1;
+    setToast({ id: toastIdRef.current, message, fallbackUrl });
+  }, []);
+
+  const handleCopyUrl = useCallback(async (url: string, copiedMessage = t("catalog.url_copied")) => {
     try {
       await navigator.clipboard.writeText(url);
-      setToast({ message: t("catalog.url_copied") });
+      showToast(copiedMessage);
     } catch {
-      setToast({ message: t("catalog.copy_this_url"), fallbackUrl: url });
+      showToast(t("catalog.copy_this_url"), url);
     }
-  }, [t]);
+  }, [showToast, t]);
 
   const handleCopyAddress = useCallback(async () => {
     if (!wallet.address) return;
     try {
       await navigator.clipboard.writeText(wallet.address);
-      setToast({ message: t("app.address_copied") });
+      showToast(t("app.address_copied"));
     } catch {
-      setToast({ message: t("catalog.copy_this_url"), fallbackUrl: wallet.address });
+      showToast(t("catalog.copy_this_url"), wallet.address);
     }
-  }, [wallet.address, t]);
+  }, [wallet.address, showToast, t]);
 
   const toggleLanguage = useCallback(async () => {
     const next = i18n.language === "en" ? "es" : "en";
-    await loadLocale(next);
+    try {
+      await loadLocale(next);
+    } catch (error) {
+      // Switching without the messages would leave the UI and <html lang> disagreeing.
+      console.error("Failed to load locale", error);
+      showToast(t("language.load_failed"));
+      return;
+    }
     await i18n.changeLanguage(next);
     document.documentElement.lang = next;
-  }, [i18n]);
+  }, [i18n, showToast, t]);
 
   const goTo = useCallback((next: Tab) => {
     setTab(next);
+    // The mobile menu slides away with the activated item, so hand focus back to its toggle.
+    if (sidebarOpen) menuButtonRef.current?.focus();
     setSidebarOpen(false);
-  }, []);
+  }, [sidebarOpen]);
 
   /* ── Wallet-signature login ──────────────────────────────────────────── */
   const signIn = useCallback(async () => {
@@ -256,19 +313,27 @@ export default function App() {
         address = await wallet.connect();
       }
       if (!address) throw new Error(t("app.signin_failed"));
-      const message = `Sign in to ${t("app.title")}\nAddress: ${address}\nIssued: ${new Date().toISOString()}`;
-      const token = await wallet.signMessage(message);
-      if (!token) throw new Error(t("app.signin_failed"));
-      setSessionToken(token);
-      setToast({ message: t("app.signed_in") });
+      const session = await authenticateWithWallet(address, async (challenge) => {
+        const freighter = await loadFreighter();
+        const result = await freighter.signMessage(challenge, { address });
+        if (result.error || !result.signedMessage || result.signerAddress !== address) {
+          throw new Error("Wallet authentication was not approved for this account.");
+        }
+        return typeof result.signedMessage === "string"
+          ? result.signedMessage
+          : btoa(String.fromCharCode(...result.signedMessage));
+      }, sessionApi);
+      setSessionToken(session.token);
+      showToast(t("app.signed_in"));
     } catch (err) {
-      setToast({ message: err instanceof Error ? err.message : t("app.signin_failed") });
+      showToast(err instanceof Error ? err.message : t("app.signin_failed"));
     } finally {
       setSigningIn(false);
     }
-  }, [signingIn, wallet, t]);
+  }, [signingIn, wallet, showToast, t]);
 
   const signOut = useCallback(() => {
+    clearSession();
     setSessionToken(null);
     if (tab === "dashboard" || tab === "analytics") setTab("catalog");
   }, [tab]);
@@ -277,6 +342,14 @@ export default function App() {
   // skeletons on the very first load.
   const isRefreshing  = resourcesStatus === "loading" || filters !== debouncedFilters;
   const isFirstLoad   = (resourcesStatus === "idle" || resourcesStatus === "loading") && !rawResources;
+  // A failed refresh keeps the listings already loaded for these same filters.
+  const refreshFailed = resourcesStatus === "error" && resources.length > 0 &&
+    loadedFilters !== null && sameFilters(loadedFilters, debouncedFilters);
+  // An expired session leaves the user on the gated page; keep its navigation too.
+  const showCreatorNav = isAuthenticated || CREATOR_TABS.includes(tab);
+  // Counts describe the loaded query, which can lag behind (or outlive) the requested one.
+  const countsCurrent = loadedFilters !== null && sameFilters(loadedFilters, filters);
+  const countStatus   = countsCurrent ? "current" : isRefreshing || resourcesStatus === "idle" ? "pending" : "unavailable";
   const registryCount = registryData?.resourceCount ?? null;
   const filtersActive = hasActiveFilters(debouncedFilters);
 
@@ -306,12 +379,12 @@ export default function App() {
       },
     };
     TAB_HOTKEYS.forEach((target, i) => {
-      if (!isAuthenticated && CREATOR_TABS.includes(target)) return;
+      if (!showCreatorNav && CREATOR_TABS.includes(target)) return;
       map[`tab-${target}`] = { key: String(i + 1), handler: () => goTo(target) };
     });
     if (isAuthenticated) map.publish = { key: "p", handler: () => setShowPublish(true) };
     return map;
-  }, [activeModal, showPublish, sidebarOpen, toggleTheme, toggleLanguage, goTo, isAuthenticated]);
+  }, [activeModal, showPublish, sidebarOpen, toggleTheme, toggleLanguage, goTo, isAuthenticated, showCreatorNav]);
 
   // While the help dialog is open it owns the keyboard (it handles Escape).
   useKeyboardShortcuts(shortcuts, !showShortcutsHelp);
@@ -322,7 +395,7 @@ export default function App() {
     const help = t("shortcuts.group_help");
     return [
       ...TAB_HOTKEYS
-        .filter((target) => isAuthenticated || !CREATOR_TABS.includes(target))
+        .filter((target) => showCreatorNav || !CREATOR_TABS.includes(target))
         .map((target) => ({ keys: String(TAB_HOTKEYS.indexOf(target) + 1), description: t(TAB_SHORTCUT_KEYS[target]), group: nav })),
       { keys: "/", description: t("shortcuts.search"), group: actions },
       ...(isAuthenticated ? [{ keys: "P", description: t("shortcuts.publish"), group: actions }] : []),
@@ -331,7 +404,7 @@ export default function App() {
       { keys: "?", description: t("shortcuts.show_shortcuts"), group: help },
       { keys: "Esc", description: t("shortcuts.escape"), group: help },
     ];
-  }, [t, isAuthenticated]);
+  }, [t, isAuthenticated, showCreatorNav]);
 
   /* ── Sidebar ─────────────────────────────────────────────────────────── */
   const renderNavItem = (target: Tab) => (
@@ -359,14 +432,16 @@ export default function App() {
         <div className="synapse-nav-label">{t("app.nav_marketplace")}</div>
         {MARKETPLACE_TABS.map(renderNavItem)}
 
-        {isAuthenticated && (
+        {showCreatorNav && (
           <div className="synapse-nav-group">
             <div className="synapse-nav-label">{t("app.nav_creator")}</div>
             {CREATOR_TABS.map(renderNavItem)}
-            <button className="synapse-nav-item" onClick={() => { setShowPublish(true); setSidebarOpen(false); }}>
-              <svg {...iconProps}><path d="M9 3v12M3 9h12"/></svg>
-              <span>{t("app.publish_resource")}</span>
-            </button>
+            {isAuthenticated && (
+              <button className="synapse-nav-item" onClick={() => { setShowPublish(true); setSidebarOpen(false); }}>
+                <svg {...iconProps}><path d="M9 3v12M3 9h12"/></svg>
+                <span>{t("app.publish_resource")}</span>
+              </button>
+            )}
           </div>
         )}
       </nav>
@@ -427,7 +502,7 @@ export default function App() {
             <span className="synapse-topbar__label">{t("app.sign_in")}</span>
           </button>
         )}
-        <button className="synapse-icon-btn" onClick={wallet.disconnect}
+        <button className="synapse-icon-btn" onClick={() => { signOut(); wallet.disconnect(); }}
           aria-label={t("app.disconnect_wallet")} title={t("app.disconnect_wallet")}>
           <svg width="16" height="16" fill="none" viewBox="0 0 18 18" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M7 3H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3M12 13l4-4-4-4M16 9H7"/>
@@ -461,7 +536,7 @@ export default function App() {
     wallet.error && (
       <p id="wallet-error" role="alert" className="synapse-wallet-error">
         {wallet.error}
-        {/not found/i.test(wallet.error) && (
+        {wallet.errorCode === FREIGHTER_NOT_FOUND_CODE && (
           <> <a href={FREIGHTER_INSTALL_URL} target="_blank" rel="noopener noreferrer">{t("app.install_freighter")} ↗</a></>
         )}
       </p>
@@ -470,7 +545,7 @@ export default function App() {
   /* ── Topbar ──────────────────────────────────────────────────────────── */
   const renderTopbar = () => (
     <header className="synapse-topbar">
-      <button className="synapse-icon-btn synapse-topbar__menu-btn"
+      <button ref={menuButtonRef} className="synapse-icon-btn synapse-topbar__menu-btn"
         onClick={() => setSidebarOpen((open) => !open)}
         aria-label={t("app.toggle_menu")} aria-expanded={sidebarOpen} aria-controls="app-sidebar">
         <svg width="18" height="18" fill="none" viewBox="0 0 18 18" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" aria-hidden="true">
@@ -494,8 +569,8 @@ export default function App() {
   /* ── Catalog tab ─────────────────────────────────────────────────────── */
   const renderCatalogBody = () => {
     if (isFirstLoad) return <ResourceGridSkeleton count={6} />;
-    if (resourcesStatus === "error") {
-      return <ErrorBanner message={resourcesError ?? t("errors.generic_description")} onRetry={retryResources} />;
+    if (resourcesStatus === "error" && !refreshFailed) {
+      return <ErrorBanner message={resourcesError ?? t("errors.generic_description")} retryAfterMs={retryAfterMsFrom(resourcesErrorObject)} onRetry={retryResources} />;
     }
     if (resources.length === 0 && resourcesStatus === "success") {
       return filtersActive ? (
@@ -525,7 +600,7 @@ export default function App() {
       <div className="synapse-resource-grid" aria-busy={isRefreshing}>
         {sortedResources.map((r) => (
           <ResourceCard key={r.id} resource={r}
-            onPreview={(res) => setActiveModal({ kind: "preview", resource: res })}
+            onPreview={(res) => setActiveModal({ kind: "preview", resourceId: res.id })}
             onBuy={(res) => setActiveModal({ kind: "buy", resource: res })} />
         ))}
       </div>
@@ -540,7 +615,7 @@ export default function App() {
           <h2 id="hero-title" className="synapse-hero__title">{t("app.hero_title")}</h2>
           <p className="synapse-hero__lead">{t("app.page_catalog_desc")}</p>
         </div>
-        {!isFirstLoad && resourcesStatus !== "error" && (
+        {!isFirstLoad && (resourcesStatus !== "error" || refreshFailed) && (
           <dl className="synapse-hero__stats">
             <div className="synapse-hero__stat">
               <dt>{t("app.stat_listings")}</dt>
@@ -572,6 +647,8 @@ export default function App() {
         filters={filters}
         total={unfiltered?.length ?? resources.length}
         filtered={resources.length}
+        countFilters={loadedFilters}
+        countStatus={countStatus}
         onChange={setFilters}
         onReset={() => setFilters(DEFAULT_FILTERS)}
         searchInputRef={searchInputRef}
@@ -589,14 +666,37 @@ export default function App() {
         }
       />
 
+      {refreshFailed && (
+        <div className="mb-4">
+          <ErrorBanner message={t("catalog.refresh_failed")} hint={t("catalog.refresh_failed_hint")} onRetry={retryResources} />
+        </div>
+      )}
+
       {renderCatalogBody()}
     </>
+  );
+
+  /* ── Expired session (gated pages) ───────────────────────────────────── */
+  const renderSessionExpired = () => (
+    <div className="synapse-empty" role="status">
+      <h2 className="synapse-empty__title">{t("app.session_expired_title")}</h2>
+      <p className="synapse-empty__body">{t("app.session_expired_body")}</p>
+      <button className="synapse-btn synapse-btn--primary" onClick={() => void signIn()}
+        disabled={signingIn} aria-busy={signingIn || undefined}>
+        {t("app.sign_in")}
+      </button>
+    </div>
   );
 
   /* ─────────────────────────────────────────────────────────────────────── */
   return (
     <div className="synapse-shell">
       <a href="#main-content" className="synapse-skip-link">{t("app.skip_to_content")}</a>
+
+      {/* aria-current marks the active item; this announces it when the section changes. */}
+      <p className="synapse-sr-only" aria-live="polite">
+        {t("app.current_section", { section: t(TAB_TITLE_KEYS[tab]) })}
+      </p>
 
       {sidebarOpen && <div className="synapse-scrim" onClick={() => setSidebarOpen(false)} aria-hidden="true" />}
 
@@ -619,7 +719,7 @@ export default function App() {
             <Suspense fallback={<LazyFallback label={t("app.loading")} />}>
               <PurchasesDashboard initialWallet={wallet.address ?? ""}
                 connectedWallet={wallet.status === "connected" ? wallet.address : null}
-                resourceTitles={resourceTitlesRef.current} />
+                resourceTitles={resourceTitles} />
             </Suspense>
           )}
           {tab === "agent" && (
@@ -627,6 +727,7 @@ export default function App() {
               <AgentStatusPage />
             </Suspense>
           )}
+          {CREATOR_TABS.includes(tab) && !isAuthenticated && renderSessionExpired()}
           {tab === "dashboard" && isAuthenticated && (
             <Suspense fallback={<LazyFallback label={t("app.loading")} />}>
               <CreatorDashboard apiKey={sessionToken ?? ""}
@@ -647,9 +748,15 @@ export default function App() {
       {/* ── Modals ──────────────────────────────────────────────────────── */}
       {activeModal?.kind === "preview" && (
         <Suspense fallback={<LazyModalFallback />}>
-          <ResourcePreviewModal resourceId={activeModal.resource.id}
-            onClose={closeModal} onCopyUrl={handleCopyUrl}
-            onBuy={() => setActiveModal({ kind: "buy", resource: activeModal.resource })} />
+          <ResourcePreviewModal resourceId={activeModal.resourceId}
+            onClose={closeModal} onCopyUrl={(url) => void handleCopyUrl(url)}
+            onCopyLink={() => void handleCopyUrl(buildPreviewLink(activeModal.resourceId), t("preview.link_copied"))}
+            onReturnToCatalog={() => { closeModal(); retryResources(); }}
+            onBuy={(meta) => setActiveModal({
+              kind: "buy",
+              // A shared link can point at a listing outside the loaded catalog.
+              resource: resources.find((r) => r.id === meta.id) ?? { ...meta, walletAddress: meta.publisherWallet },
+            })} />
         </Suspense>
       )}
       {activeModal?.kind === "buy" && (
@@ -658,6 +765,7 @@ export default function App() {
             recipient={activeModal.resource.walletAddress} accessUrl={activeModal.resource.accessUrl}
             walletAddress={wallet.status === "connected" ? wallet.address : null}
             onConnect={() => void wallet.connect()} connecting={walletBusy} walletError={wallet.error}
+            walletErrorCode={wallet.errorCode}
             onClose={closeModal} onCopyUrl={handleCopyUrl} />
         </Suspense>
       )}
@@ -670,7 +778,8 @@ export default function App() {
       )}
       {activeModal?.kind === "transferOwnership" && (
         <Suspense fallback={<LazyModalFallback />}>
-          <TransferOwnershipModal resourceId={activeModal.resource.id} apiKey={sessionToken ?? ""}
+          <TransferOwnershipModal resourceId={activeModal.resource.id} resourceTitle={activeModal.resource.title}
+            apiKey={sessionToken ?? ""}
             onClose={closeModal}
             onConfirmed={(addr) => { applyOverride(activeModal.resource.id, { walletAddress: addr }); closeModal(); }} />
         </Suspense>
@@ -685,13 +794,14 @@ export default function App() {
       {showPublish && isAuthenticated && (
         <Suspense fallback={<LazyModalFallback />}>
           <PublishModal apiKey={sessionToken ?? ""} onClose={() => setShowPublish(false)}
-            onPublished={() => retryResources()} />
+            onPublished={() => { retryResources(); announcePublish(); }} />
         </Suspense>
       )}
       <KeyboardShortcutsHelp isOpen={showShortcutsHelp} onClose={closeShortcutsHelp} shortcuts={shortcutHelpItems} />
       {toast && (
-        <Toast message={toast.message} fallbackUrl={toast.fallbackUrl} onDismiss={dismissToast} />
+        <Toast key={toast.id} id={toast.id} message={toast.message} fallbackUrl={toast.fallbackUrl} onDismiss={dismissToast} />
       )}
+      <ServiceWorkerUpdatePrompt />
     </div>
   );
 }

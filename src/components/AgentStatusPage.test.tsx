@@ -64,11 +64,72 @@ describe("AgentStatusPage (#221)", () => {
     await waitFor(() => expect(screen.getByText(/no verifications yet/i)).toBeInTheDocument());
   });
 
+  it("shows a separate unavailable state when the agent is unhealthy and has no activity", async () => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      agent: { ...mockStatus.agent, status: "offline" },
+      recentActivity: [],
+    });
+    render(<AgentStatusPage />);
+
+    await waitFor(() => expect(screen.getByText(/agent is currently unavailable/i)).toBeInTheDocument());
+    expect(screen.queryByText(/no verifications yet/i)).not.toBeInTheDocument();
+  });
+
+  it("links activity with resource IDs to a preview and exposes outcome labels", async () => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      recentActivity: [
+        { ...mockStatus.recentActivity[0], resourceId: "resource-1" },
+        { ...mockStatus.recentActivity[0], id: "v2", resourceId: null, isOriginal: false },
+      ],
+    });
+    render(<AgentStatusPage />);
+
+    const previewLink = await screen.findByRole("link", { name: "Open preview of Atlas of Stellar Networks" });
+    expect(previewLink).toHaveAttribute("href", expect.stringContaining("?preview=resource-1"));
+    expect(screen.getByRole("group", { name: "Verification outcome: approved" })).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Verification outcome: rejected" })).toBeInTheDocument();
+  });
+
   it("shows an error state with retry when the request fails", async () => {
     vi.mocked(fetchAgentStatus).mockRejectedValue(new Error("network down"));
     render(<AgentStatusPage />);
 
     await waitFor(() => expect(screen.getByText(/network down/i)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /try again/i })).toBeInTheDocument();
+  });
+
+  it("keeps valid zero and full confidence values distinct", async () => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      stats: { ...mockStatus.stats, avgConfidence: "1" },
+      recentActivity: [
+        { ...mockStatus.recentActivity[0], id: "zero", confidence: 0 },
+        { ...mockStatus.recentActivity[0], id: "full", confidence: 1 },
+      ],
+    });
+    render(<AgentStatusPage />);
+
+    await waitFor(() => expect(screen.getByText("avg confidence 100%")).toBeInTheDocument());
+    expect(screen.getByText("0%")).toBeInTheDocument();
+    expect(screen.getByText("100%")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["malformed", "0.88oops"],
+    ["above range", "101"],
+    ["below range", "-1"],
+    ["null", null],
+  ])("explains unavailable %s confidence values", async (_description, confidence) => {
+    vi.mocked(fetchAgentStatus).mockResolvedValue({
+      ...mockStatus,
+      stats: { ...mockStatus.stats, avgConfidence: confidence },
+      recentActivity: [{ ...mockStatus.recentActivity[0], confidence }],
+    });
+    render(<AgentStatusPage />);
+
+    await waitFor(() => expect(screen.getByText("avg confidence unavailable")).toBeInTheDocument());
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
   });
 });

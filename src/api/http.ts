@@ -31,13 +31,40 @@ export type ApiErrorKind = "unreachable" | "misconfigured" | "http";
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status?: number;
+  /**
+   * Milliseconds the client should wait before retrying, when the server sent
+   * a rate-limit `Retry-After` header. Undefined when the header is absent.
+   */
+  readonly retryAfterMs?: number;
 
-  constructor(message: string, kind: ApiErrorKind, status?: number) {
+  constructor(message: string, kind: ApiErrorKind, status?: number, retryAfterMs?: number) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
+    this.retryAfterMs = retryAfterMs;
   }
+}
+
+/**
+ * Parse a `Retry-After` header into a wait time in milliseconds.
+ *
+ * RFC 9110 allows either a non-negative number of seconds (delta-seconds,
+ * e.g. "120") or an HTTP-date (e.g. "Wed, 21 Oct 2015 07:28:00 GMT"). A date
+ * is normalized to the remaining time relative to `now`. An absent or
+ * malformed header yields null.
+ */
+export function parseRetryAfter(value: string | null, now: number = Date.now()): number | null {
+  const header = value?.trim();
+  if (!header) return null;
+  if (/^\d+$/.test(header)) return Number(header) * 1000;
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
+}
+
+/** Retry wait (ms) carried by a rate-limited ApiError, for the UI to localize. */
+export function retryAfterMsFrom(err: unknown): number | undefined {
+  return err instanceof ApiError ? err.retryAfterMs : undefined;
 }
 
 const UNREACHABLE_STATUSES = new Set([502, 503, 504]);
@@ -50,12 +77,13 @@ function unreachable(status?: number): ApiError {
 }
 
 function misconfigured(status: number): ApiError {
-  return new ApiError(
+  const detail =
     `The API returned a web page instead of data — requests are going to ${describeApiTarget()}. ` +
-      "Set VITE_API_URL to your SynapsVault backend URL and rebuild.",
-    "misconfigured",
-    status,
-  );
+    "Set VITE_API_URL to your SynapsVault backend URL and rebuild.";
+  if (import.meta.env.DEV) return new ApiError(detail, "misconfigured", status);
+  // Operator guidance belongs in the console, not in front of end users.
+  console.error(detail);
+  return new ApiError("The SynapsVault service is temporarily unavailable. Please try again later.", "misconfigured", status);
 }
 
 /** Build a full API URL from a path like "/resources". */
@@ -85,6 +113,13 @@ export function setTokenProvider(provider: TokenProvider | null): void {
   tokenProvider = provider;
 }
 
+/** Invoked when an authenticated API request is rejected with HTTP 401. */
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 /** Merge the Authorization header into `init` when a session token exists. */
 function withAuth(init?: RequestInit): RequestInit | undefined {
   const token = tokenProvider?.() ?? null;
@@ -94,19 +129,92 @@ function withAuth(init?: RequestInit): RequestInit | undefined {
   return { ...init, headers };
 }
 
+/** How long a request may take — from its start until its body is fully read. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
 /**
- * fetch() that turns network failures (backend down, DNS, CORS) into an
- * "unreachable" ApiError. Abort errors are rethrown untouched so callers can
- * ignore them.
+ * Re-issue `res` with its body wrapped so the request deadline covers reading
+ * the body, not just receiving the headers. A server that sends headers and
+ * then stalls the body would otherwise leave `res.json()` pending forever.
+ *
+ * When the deadline elapses the underlying body is cancelled — releasing the
+ * connection — and the read fails with the retry-guidance "unreachable" error.
+ */
+function withBodyDeadline(res: Response, deadlineAt: number): Response {
+  if (!res.body) return res;
+  const reader = res.body.getReader();
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const chunk = await Promise.race([
+          reader.read(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(unreachable()), Math.max(0, deadlineAt - Date.now()));
+          }),
+        ]);
+        if (chunk.done) controller.close();
+        else controller.enqueue(chunk.value);
+      } catch (err) {
+        // Release the stream so a stalled transfer does not hold the connection.
+        controller.error(err);
+        void reader.cancel().catch(() => {});
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+
+/**
+ * fetch() that turns network failures (backend down, DNS, CORS) and requests
+ * that exceed REQUEST_TIMEOUT_MS — while waiting for headers *or* while reading
+ * the body — into an "unreachable" ApiError, so the UI's retry path applies.
+ * Caller-initiated cancellation is rethrown untouched so callers can ignore it
+ * and it never triggers the offline fallback.
  */
 export async function networkFetch(url: string, init?: RequestInit): Promise<Response> {
   // `init` (including any signed request body) is forwarded to fetch unchanged.
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    // Abort with the retry-guidance error so a body still streaming when the
+    // deadline passes fails as "unreachable" instead of hanging.
+    controller.abort(unreachable());
+  }, REQUEST_TIMEOUT_MS);
+  const callerSignal = init?.signal;
+  // Forward the caller's own abort reason so a cancellation surfaces as the
+  // exact error the caller supplied — a custom reason, not a generic AbortError.
+  const forwardAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal?.aborted) controller.abort(callerSignal.reason);
+  else callerSignal?.addEventListener("abort", forwardAbort);
+  const detach = () => {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", forwardAbort);
+  };
+
+  let res: Response;
   try {
-    return await fetch(url, init);
+    res = await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    detach();
+    // A caller-initiated abort is a cancellation, not a connectivity failure,
+    // whatever reason it carries (the default AbortError or a custom value).
+    // Classify it by the signal's state rather than the error's shape so a
+    // custom reason is never mistaken for an unreachable backend.
+    if (callerSignal?.aborted) throw callerSignal.reason ?? err;
+    if (err instanceof DOMException && err.name === "AbortError" && !timedOut) throw err;
     throw unreachable();
   }
+  // Headers arrived; the remaining request budget now bounds reading the body.
+  detach();
+  return withBodyDeadline(res, startedAt + REQUEST_TIMEOUT_MS);
 }
 
 /**
@@ -145,15 +253,25 @@ async function readErrorMessage(res: Response): Promise<string | undefined> {
  * `fallback` is used when the backend gives no error message of its own.
  */
 export async function ensureOk(res: Response, fallback: string): Promise<void> {
+  if (res.status === 401) unauthorizedHandler?.();
+  if (UNREACHABLE_STATUSES.has(res.status)) throw unreachable(res.status);
   if (isHtml(res)) throw misconfigured(res.status);
   if (res.ok) return;
-  // Gateway errors mean the backend itself didn't answer.
-  if (UNREACHABLE_STATUSES.has(res.status)) throw unreachable(res.status);
+  if (res.status === 500 && res.headers.get("content-type")?.includes("text/plain")) {
+    const detail = await res.clone().text();
+    if (detail.includes("FUNCTION_INVOCATION_FAILED")) {
+      console.error("SynapsVault backend crashed: Vercel FUNCTION_INVOCATION_FAILED. Inspect backend function logs.");
+      throw new ApiError("The SynapsVault API encountered a server error. Please try again later.", "http", 500);
+    }
+  }
   const message = await readErrorMessage(res);
-  // The backend always sends a JSON body with its 500s; a bare one comes
-  // from a proxy in front of it.
-  if (!message && res.status === 500) throw unreachable(res.status);
-  throw new ApiError(message ?? `${fallback} (HTTP ${res.status})`, "http", res.status);
+  throw new ApiError(
+    message ?? `${fallback} (HTTP ${res.status})`,
+    "http",
+    res.status,
+    // Carry a rate-limit `Retry-After` (if any) so the UI can show the wait.
+    parseRetryAfter(res.headers.get("retry-after")) ?? undefined,
+  );
 }
 
 /** Shape check applied to a parsed body before it reaches the UI. */
@@ -174,10 +292,14 @@ export const hasKeys =
  */
 export async function readJson<T>(res: Response, fallback: string, isValid?: Validator): Promise<T> {
   await ensureOk(res, fallback);
+  if (res.status === 204) return undefined as T;
   let body: unknown;
   try {
     body = await res.json();
-  } catch {
+  } catch (err) {
+    // A deadline that fires while reading the body is a connectivity failure —
+    // keep its retry guidance instead of reporting a misconfigured API.
+    if (err instanceof ApiError) throw err;
     throw misconfigured(res.status);
   }
   if (isValid && !isValid(body)) {

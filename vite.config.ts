@@ -14,65 +14,33 @@ const API_PROXY_PATTERN = "^/(resources|agent|registry|publishers|buyers|payment
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  const apiBase = env.VITE_API_URL ?? "";
   const devProxyTarget = env.VITE_DEV_PROXY_TARGET || "http://localhost:3000";
-
-  // Generate catalog URL pattern for service worker caching
-  // Matches API origin to ensure cache only works for configured backend
-  let catalogUrlPattern: RegExp;
-  try {
-    if (apiBase) {
-      const apiOrigin = new URL(apiBase).origin;
-      catalogUrlPattern = new RegExp(
-        `^${apiOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/resources`,
-      );
-    } else {
-      catalogUrlPattern = /^\/resources/;
-    }
-  } catch {
-    catalogUrlPattern = /^\/resources/;
-  }
 
   return {
     // Build configuration
     build: {
       // Target modern browsers (ES2020+)
-      target: "ES2020",
+      target: "es2020",
+      cssTarget: ["chrome87", "firefox78", "safari14"],
       // Warn if chunks exceed 800KB (gzipped)
       chunkSizeWarningLimit: 800,
       // Generate source maps for production debugging
-      sourcemap: true,
+      sourcemap: false, // no public source maps; upload to Sentry if stack traces are needed
       // Optimize for production
       minify: "terser",
       terserOptions: {
         compress: {
-          drop_console: true, // Remove console logs in production
+          // Keep console.error as the last-resort signal when Sentry itself
+          // cannot initialize. Remove routine diagnostic output only.
+          drop_console: false,
+          pure_funcs: ["console.log", "console.info", "console.debug", "console.warn"],
         },
       },
       // Split vendor libraries into separate, cache-friendly chunks
       rollupOptions: {
         output: {
-          manualChunks(id) {
-            if (!id.includes("node_modules")) {
-              return undefined;
-            }
-            // `scheduler` must live with react-dom: leaving it in the generic
-            // "vendor" chunk creates a vendor <-> react-vendor import cycle
-            // that crashes the app on load ("Cannot set properties of undefined").
-            if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) {
-              return "react-vendor";
-            }
-            if (/[\\/]node_modules[\\/](@stellar|@x402)[\\/]/.test(id)) {
-              return "stellar-vendor";
-            }
-            if (/[\\/]node_modules[\\/]@sentry[\\/]/.test(id)) {
-              return "sentry-vendor";
-            }
-            if (/[\\/]node_modules[\\/](i18next|react-i18next)[\\/]/.test(id)) {
-              return "i18n-vendor";
-            }
-            return "vendor";
-          },
+          // Keep dependencies shared with lazy imports in separate chunks.
+          // Rolldown can then load the monitoring SDK only when requested.
           chunkFileNames: "assets/[name]-[hash].js",
           entryFileNames: "assets/[name]-[hash].js",
         },
@@ -93,7 +61,9 @@ export default defineConfig(({ mode }) => {
 
       // Progressive Web App support
       VitePWA({
-        registerType: "autoUpdate",
+        // A waiting worker must not reload an active purchase or form flow.
+        registerType: "prompt",
+        injectRegister: false,
         includeAssets: ["icon.svg"],
         manifest: {
           name: "SynapsVault",
@@ -118,13 +88,19 @@ export default defineConfig(({ mode }) => {
           globPatterns: ["**/*.{js,css,html,ico,svg,woff2}"],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: "index.html",
+          navigateFallbackDenylist: [/^\/(api|resources|agent|registry|publishers|buyers|payments)(\/|$)/],
           cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
+          clientsClaim: false,
+          skipWaiting: false,
           runtimeCaching: [
-            // Cache catalog API responses
+            // Cache public catalog API responses only (never key-authenticated or signed GETs)
             {
-              urlPattern: catalogUrlPattern,
+              urlPattern: ({ url, request }) =>
+                url.origin === self.location.origin &&
+                /^\/(?:api\/)?resources\/?$/.test(url.pathname) &&
+                !request.headers.has("x-api-key") &&
+                !request.headers.has("authorization") &&
+                !request.headers.has("x-signature"),
               handler: "NetworkFirst",
               options: {
                 cacheName: "synapsvault-catalog",
@@ -134,7 +110,7 @@ export default defineConfig(({ mode }) => {
                   maxAgeSeconds: 60 * 60 * 24, // 24 hours
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },

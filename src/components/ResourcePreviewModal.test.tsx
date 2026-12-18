@@ -1,9 +1,10 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ResourcePreviewModal } from "./ResourcePreviewModal.js";
 import { fetchResourceMeta } from "../api/resources.js";
+import { ApiError } from "../api/http.js";
 
 vi.mock("../api/resources.js", () => ({
   fetchResourceMeta: vi.fn(),
@@ -174,7 +175,7 @@ describe("ResourcePreviewModal", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
     // Close button works
-    const closeBtn = screen.getByRole("button", { name: "Close" });
+    const closeBtn = screen.getAllByRole("button", { name: "Close preview" })[0];
     await user.click(closeBtn);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
@@ -213,5 +214,113 @@ describe("ResourcePreviewModal", () => {
       ).toBeInTheDocument();
     });
     expect(screen.queryByRole("button", { name: /copy content hash/i })).not.toBeInTheDocument();
+  });
+
+  it("recovers when a failed thumbnail source is replaced by a valid one", async () => {
+    vi.mocked(fetchResourceMeta).mockResolvedValue({
+      ...mockResourceMeta,
+      thumbnailUrl: "https://cdn.example.com/broken.png",
+    });
+
+    const { rerender } = render(
+      <ResourcePreviewModal resourceId="res-1" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    const firstImg = await screen.findByRole("img", { name: /thumbnail/i });
+    fireEvent.error(firstImg);
+
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: /no preview available/i })).toBeInTheDocument();
+    });
+
+    vi.mocked(fetchResourceMeta).mockResolvedValue({
+      ...mockResourceMeta,
+      thumbnailUrl: "https://cdn.example.com/valid.png",
+    });
+    rerender(
+      <ResourcePreviewModal resourceId="res-2" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    const secondImg = await screen.findByRole("img", { name: /thumbnail/i });
+    expect(secondImg).toHaveAttribute("src", "https://cdn.example.com/valid.png");
+    expect(screen.queryByRole("img", { name: /no preview available/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the skeleton again when a loaded thumbnail source is replaced by a loading one", async () => {
+    vi.mocked(fetchResourceMeta).mockResolvedValue({
+      ...mockResourceMeta,
+      thumbnailUrl: "https://cdn.example.com/first.png",
+    });
+
+    const { rerender } = render(
+      <ResourcePreviewModal resourceId="res-1" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    const firstImg = await screen.findByRole("img", { name: /thumbnail/i });
+    fireEvent.load(firstImg);
+
+    await waitFor(() => {
+      expect(firstImg).toHaveClass("opacity-100");
+    });
+
+    vi.mocked(fetchResourceMeta).mockResolvedValue({
+      ...mockResourceMeta,
+      thumbnailUrl: "https://cdn.example.com/second.png",
+    });
+    rerender(
+      <ResourcePreviewModal resourceId="res-2" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    const secondImg = await screen.findByRole("img", { name: /thumbnail/i });
+    expect(secondImg).toHaveAttribute("src", "https://cdn.example.com/second.png");
+    expect(secondImg).toHaveClass("opacity-0");
+  });
+
+  it("shows the removed-listing recovery state on a not-found metadata response", async () => {
+    vi.mocked(fetchResourceMeta).mockRejectedValueOnce(new ApiError("Not found", "http", 404));
+    const onReturnToCatalog = vi.fn();
+
+    render(
+      <ResourcePreviewModal
+        resourceId="res-1"
+        onClose={mockOnClose}
+        onCopyUrl={mockOnCopyUrl}
+        onReturnToCatalog={onReturnToCatalog}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("This listing is no longer available")).toBeInTheDocument();
+    });
+    expect(screen.getByText("It may have been removed by its publisher.")).toBeInTheDocument();
+    // Retrying a removed listing is pointless, so the generic error is not offered.
+    expect(screen.queryByRole("button", { name: /try again/i })).not.toBeInTheDocument();
+
+    // The recovery action returns to the (refreshed) catalog.
+    await userEvent.click(screen.getByRole("button", { name: /browse the catalog/i }));
+    expect(onReturnToCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a gone (410) listing as removed as well", async () => {
+    vi.mocked(fetchResourceMeta).mockRejectedValueOnce(new ApiError("Gone", "http", 410));
+
+    render(
+      <ResourcePreviewModal resourceId="res-1" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("This listing is no longer available")).toBeInTheDocument();
+    });
+  });
+
+  it("falls back to closing when no catalog handler is provided", async () => {
+    vi.mocked(fetchResourceMeta).mockRejectedValueOnce(new ApiError("Not found", "http", 404));
+
+    render(
+      <ResourcePreviewModal resourceId="res-1" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: /browse the catalog/i }));
+    expect(mockOnClose).toHaveBeenCalledTimes(1);
   });
 });

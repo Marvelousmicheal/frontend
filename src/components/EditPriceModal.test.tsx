@@ -3,10 +3,26 @@ import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { EditPriceModal } from "./EditPriceModal.js";
 import { useEditPrice } from "../hooks/useEditPrice.js";
+import "../i18n/config.js";
+import en from "../i18n/locales/en.json";
 
 vi.mock("../hooks/useEditPrice.js", () => ({
   useEditPrice: vi.fn(),
 }));
+
+function renderModal(props: {
+  resourceId: string;
+  currentPrice: string;
+  apiKey: string;
+  onClose: () => void;
+  onConfirmed: (price: string) => void;
+}) {
+  return render(
+    <>
+      <EditPriceModal {...props} />
+    </>,
+  );
+}
 
 describe("EditPriceModal", () => {
   const onClose = vi.fn();
@@ -25,38 +41,38 @@ describe("EditPriceModal", () => {
   });
 
   it("renders with labeled price input and current value", () => {
-    render(
-      <EditPriceModal
-        resourceId="res-1"
-        currentPrice="2.50"
-        apiKey="key-1"
-        onClose={onClose}
-        onConfirmed={onConfirmed}
-      />,
-    );
+    renderModal({
+      resourceId: "res-1",
+      currentPrice: "2.50",
+      apiKey: "key-1",
+      onClose,
+      onConfirmed,
+    });
 
-    expect(screen.getByRole("heading", { name: /edit price/i })).toBeInTheDocument();
-    const input = screen.getByLabelText(/new price/i);
+    expect(
+      screen.getByRole("heading", { name: en.editPrice.title }),
+    ).toBeInTheDocument();
+    const input = screen.getByLabelText(en.editPrice.newPriceLabel);
     expect(input).toHaveValue(2.5);
-    expect(screen.getByRole("button", { name: /update price/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: en.editPrice.updatePrice }),
+    ).toBeInTheDocument();
   });
 
   it("submits new price on happy path", async () => {
     const user = userEvent.setup();
-    render(
-      <EditPriceModal
-        resourceId="res-1"
-        currentPrice="2.50"
-        apiKey="key-1"
-        onClose={onClose}
-        onConfirmed={onConfirmed}
-      />,
-    );
+    renderModal({
+      resourceId: "res-1",
+      currentPrice: "2.50",
+      apiKey: "key-1",
+      onClose,
+      onConfirmed,
+    });
 
-    const input = screen.getByLabelText(/new price/i);
+    const input = screen.getByLabelText(en.editPrice.newPriceLabel);
     await user.clear(input);
     await user.type(input, "3.00");
-    await user.click(screen.getByRole("button", { name: /update price/i }));
+    await user.click(screen.getByRole("button", { name: en.editPrice.updatePrice }));
 
     expect(mockEditPrice).toHaveBeenCalledWith("3");
   });
@@ -70,18 +86,43 @@ describe("EditPriceModal", () => {
       editPrice: mockEditPrice,
     });
 
-    render(
-      <EditPriceModal
-        resourceId="res-1"
-        currentPrice="2.50"
-        apiKey="key-1"
-        onClose={onClose}
-        onConfirmed={onConfirmed}
-      />,
-    );
+    renderModal({
+      resourceId: "res-1",
+      currentPrice: "2.50",
+      apiKey: "key-1",
+      onClose,
+      onConfirmed,
+    });
 
-    expect(screen.getByText(/waiting for wallet signature/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /working/i })).toBeDisabled();
+    expect(
+      screen.getByText(en.editPrice.status.signing),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: en.common.working }),
+    ).toBeDisabled();
+  });
+
+  it("shows pending confirmation without displaying the final price", () => {
+    vi.mocked(useEditPrice).mockReturnValue({
+      status: "pending",
+      newPrice: null,
+      error: null,
+      networkWarning: null,
+      editPrice: mockEditPrice,
+    });
+
+    renderModal({
+      resourceId: "res-1",
+      currentPrice: "2.50",
+      apiKey: "key-1",
+      onClose,
+      onConfirmed,
+    });
+
+    expect(screen.getByText(en.editPrice.status.pending)).toBeInTheDocument();
+    expect(screen.queryByText(/Price updated to/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: en.common.working })).toBeDisabled();
+    expect(onConfirmed).not.toHaveBeenCalled();
   });
 
   it("shows error state", () => {
@@ -93,15 +134,13 @@ describe("EditPriceModal", () => {
       editPrice: mockEditPrice,
     });
 
-    render(
-      <EditPriceModal
-        resourceId="res-1"
-        currentPrice="2.50"
-        apiKey="key-1"
-        onClose={onClose}
-        onConfirmed={onConfirmed}
-      />,
-    );
+    renderModal({
+      resourceId: "res-1",
+      currentPrice: "2.50",
+      apiKey: "key-1",
+      onClose,
+      onConfirmed,
+    });
 
     expect(screen.getByText("Wallet rejected signing")).toBeInTheDocument();
   });
@@ -115,35 +154,33 @@ describe("EditPriceModal", () => {
       editPrice: mockEditPrice,
     });
 
-    render(
-      <EditPriceModal
-        resourceId="res-1"
-        currentPrice="2.50"
-        apiKey="key-1"
-        onClose={onClose}
-        onConfirmed={onConfirmed}
-      />,
-    );
+    renderModal({
+      resourceId: "res-1",
+      currentPrice: "2.50",
+      apiKey: "key-1",
+      onClose,
+      onConfirmed,
+    });
 
     await waitFor(() => {
       expect(onConfirmed).toHaveBeenCalledWith("4.00");
     });
-    expect(screen.getByText(/price updated to 4\.00 usdc/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(en.editPrice.status.confirmed.replace("{price}", "4.00")),
+    ).toBeInTheDocument();
   });
 
   it("closes when cancel is clicked", async () => {
     const user = userEvent.setup();
-    render(
-      <EditPriceModal
-        resourceId="res-1"
-        currentPrice="2.50"
-        apiKey="key-1"
-        onClose={onClose}
-        onConfirmed={onConfirmed}
-      />,
-    );
+    renderModal({
+      resourceId: "res-1",
+      currentPrice: "2.50",
+      apiKey: "key-1",
+      onClose,
+      onConfirmed,
+    });
 
-    await user.click(screen.getByRole("button", { name: /cancel/i }));
+    await user.click(screen.getByRole("button", { name: en.common.cancel }));
     expect(onClose).toHaveBeenCalled();
   });
 });

@@ -1,5 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { fetchResourceMeta } from "../api/resources.js";
+import React, { useEffect, useRef, useCallback, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { fetchResourceMeta, type ResourceMeta } from "../api/resources.js";
+import { ApiError, retryAfterMsFrom } from "../api/http.js";
+import { restoreFocus } from "../lib/restoreFocus.js";
 import { useAsync } from "../hooks/useAsync.js";
 import { useDialogKeyboard } from "../hooks/useDialogKeyboard.js";
 import { ErrorBanner } from "./ErrorBanner.js";
@@ -10,7 +15,14 @@ interface ResourcePreviewModalProps {
   onClose: () => void;
   onCopyUrl?: (url: string) => void;
   /** Open the in-browser purchase flow for this resource (issue #219). */
-  onBuy?: () => void;
+  onBuy?: (resource: ResourceMeta) => void;
+  /** Copy a shareable link to this preview. */
+  onCopyLink?: () => void;
+  /**
+   * Leave a removed listing and return to the catalog, refreshed so the
+   * removed row is gone. Falls back to `onClose` when not provided.
+   */
+  onReturnToCatalog?: () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -25,6 +37,7 @@ interface LazyImageProps {
 }
 
 function LazyImage({ src, alt, className = "" }: LazyImageProps) {
+  const { t } = useTranslation();
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -32,6 +45,8 @@ function LazyImage({ src, alt, className = "" }: LazyImageProps) {
   // Use IntersectionObserver to defer the src assignment until the element
   // enters the viewport, avoiding any network fetch before it is visible.
   useEffect(() => {
+    // The caller keys this component by src, so a new source gets fresh
+    // state and a new image element without a synchronous effect update.
     if (!src || !imgRef.current) return;
 
     const img = imgRef.current;
@@ -59,10 +74,11 @@ function LazyImage({ src, alt, className = "" }: LazyImageProps) {
   if (!src || errored) {
     return (
       <div
-        aria-label={alt}
+        role="img"
+        aria-label={`${alt} (no preview available)`}
         className={`flex items-center justify-center rounded-lg bg-surface-hover text-fg-subtle text-xs ${className}`}
       >
-        No preview
+        {t("preview.no_preview")}
       </div>
     );
   }
@@ -97,11 +113,22 @@ export function ResourcePreviewModal({
   onClose,
   onCopyUrl,
   onBuy,
+  onCopyLink,
+  onReturnToCatalog,
 }: ResourcePreviewModalProps) {
+  const { t } = useTranslation();
   // Fetch is initiated only when the modal mounts (i.e. when it opens), so
   // content is loaded on-demand, not before the modal is rendered (#310).
-  const { status, data, error, retry } = useAsync(
-    (signal) => fetchResourceMeta(resourceId, signal),
+  const { status, data, error, errorObject, retry } = useAsync(
+    async (signal): Promise<ResourceMeta | null> => {
+      try {
+        return await fetchResourceMeta(resourceId, signal);
+      } catch (err) {
+        // A shared link can outlive its listing; retrying won't bring it back.
+        if (err instanceof ApiError && (err.status === 404 || err.status === 410)) return null;
+        throw err;
+      }
+    },
     [resourceId],
   );
 
@@ -109,6 +136,56 @@ export function ResourcePreviewModal({
 
   // Use shared dialog keyboard behavior
   useDialogKeyboard(dialogRef, { onClose });
+  // Focus management
+  useEffect(() => {
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => restoreFocus(previousFocusRef.current);
+  }, []);
+
+  // Escape key handler
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
+  // Focus trap
+  const handleTabKey = useCallback((e: React.KeyboardEvent) => {
+    if (e.key !== "Tab") return;
+    if (!dialogRef.current) return;
+
+    const focusableElements = dialogRef.current.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    const firstElement = focusableElements[0];
+    const lastElement = focusableElements[focusableElements.length - 1];
+
+    if (e.shiftKey) {
+      if (document.activeElement === firstElement || document.activeElement === dialogRef.current) {
+        lastElement?.focus();
+        e.preventDefault();
+      }
+    } else {
+      if (document.activeElement === lastElement) {
+        firstElement?.focus();
+        e.preventDefault();
+      }
+    }
+  }, []);
+
+  // Lock body scroll
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, []);
 
   const handleBackdropClick = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) {
@@ -132,11 +209,11 @@ export function ResourcePreviewModal({
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 id="preview-title" className="text-xl font-bold text-fg">
-            Resource Preview
+            {t("preview.title")}
           </h2>
           <button
             onClick={onClose}
-            aria-label="Close preview"
+            aria-label={t("preview.close")}
             className="rounded-full p-1.5 text-fg-subtle hover:bg-surface-hover hover:text-fg"
           >
             <svg
@@ -156,7 +233,7 @@ export function ResourcePreviewModal({
         <div className="mt-4">
           {/* Skeleton placeholder while loading (#310) */}
           {(status === "idle" || status === "loading") && (
-            <div role="status" aria-busy="true" aria-label="Loading preview…" className="space-y-3">
+            <div role="status" aria-busy="true" aria-label={t("preview.loading")} className="space-y-3">
               {/* Thumbnail skeleton */}
               <div className="h-32 w-full animate-pulse rounded-lg bg-line" />
               {/* Title skeleton */}
@@ -164,7 +241,7 @@ export function ResourcePreviewModal({
               {/* Meta skeletons */}
               <div className="h-4 w-1/2 animate-pulse rounded bg-line" />
               <div className="h-4 w-full animate-pulse rounded bg-line" />
-              <span className="sr-only">Loading preview…</span>
+              <span className="sr-only">{t("preview.loading")}</span>
             </div>
           )}
 
@@ -173,8 +250,23 @@ export function ResourcePreviewModal({
               message={
                 error ?? "Could not load this resource preview. Check your connection and try again."
               }
+              retryAfterMs={retryAfterMsFrom(errorObject)}
               onRetry={retry}
             />
+          )}
+
+          {status === "success" && !data && (
+            <div className="synapse-empty" role="alert">
+              <p className="synapse-empty__title">{t("preview.removed_title")}</p>
+              <p className="synapse-empty__body">{t("preview.removed_body")}</p>
+              <button
+                type="button"
+                onClick={onReturnToCatalog ?? onClose}
+                className="synapse-btn synapse-btn--primary"
+              >
+                {t("preview.back_to_catalog")}
+              </button>
+            </div>
           )}
 
           {status === "success" && data && (
@@ -182,6 +274,7 @@ export function ResourcePreviewModal({
               {/* Lazy-loaded thumbnail (#310) */}
               {data.thumbnailUrl && (
                 <LazyImage
+                  key={data.thumbnailUrl}
                   src={data.thumbnailUrl}
                   alt={`${data.title} thumbnail`}
                   className="h-32 w-full"
@@ -194,14 +287,14 @@ export function ResourcePreviewModal({
                 </h3>
                 {data.publisherName && (
                   <p className="text-sm text-fg-muted">
-                    by {data.publisherName}
+                    {t("preview.by", { name: data.publisherName })}
                   </p>
                 )}
               </div>
 
               <div>
                 <h4 className="text-sm font-medium text-fg">
-                  Description
+                  {t("preview.description")}
                 </h4>
                 {data.description ? (
                   <p id="preview-desc" className="mt-1 text-sm text-fg-muted">
@@ -212,7 +305,7 @@ export function ResourcePreviewModal({
                     id="preview-desc"
                     className="mt-1 text-sm italic text-fg-subtle"
                   >
-                    No description provided.
+                    {t("preview.no_description")}
                   </p>
                 )}
               </div>
@@ -220,7 +313,7 @@ export function ResourcePreviewModal({
               <div className="grid grid-cols-1 gap-4 rounded-lg bg-surface-sunken p-4 sm:grid-cols-2">
                 <div>
                   <p className="text-xs font-medium uppercase text-fg-muted">
-                    Price
+                    {t("preview.price")}
                   </p>
                   <p className="mt-1 font-medium text-accent-text">
                     {data.price} USDC
@@ -228,7 +321,7 @@ export function ResourcePreviewModal({
                 </div>
                 <div>
                   <p className="text-xs font-medium uppercase text-fg-muted">
-                    Type
+                    {t("preview.type")}
                   </p>
                   <p className="mt-1 font-medium text-fg">
                     {data.resourceType}
@@ -236,7 +329,7 @@ export function ResourcePreviewModal({
                 </div>
                 <div>
                   <p className="text-xs font-medium uppercase text-fg-muted">
-                    Verification
+                    {t("preview.verification")}
                   </p>
                   <p className="mt-1 font-medium text-fg">
                     {data.verificationStatus}
@@ -244,11 +337,11 @@ export function ResourcePreviewModal({
                 </div>
                 <div>
                   <p className="text-xs font-medium uppercase text-fg-muted">
-                    On-chain Status
+                    {t("preview.on_chain_status")}
                   </p>
                   <div className="mt-1 flex items-center gap-1.5">
                     <span className="font-medium text-fg">
-                      {data.onchainStatus === "none" ? "not on-chain" : data.onchainStatus}
+                      {data.onchainStatus === "none" ? t("preview.not_on_chain") : data.onchainStatus}
                     </span>
                     {data.onchainStatus === "registered" && data.onchainTxHash && (
                       <ExplorerLink
@@ -265,14 +358,12 @@ export function ResourcePreviewModal({
 
               <div>
                 <h4 className="text-sm font-medium text-fg">
-                  Content integrity
+                  {t("preview.content_integrity")}
                 </h4>
                 {data.contentHash ? (
                   <div className="mt-1 space-y-2">
                     <p className="text-xs text-fg-muted">
-                      SHA-256 integrity anchor recorded in the on-chain registry metadata when this
-                      resource was registered. It identifies the exact content but is not a live
-                      re-verification of the delivered bytes.
+                      {t("preview.integrity_description")}
                     </p>
                     <div className="flex items-start gap-2 rounded-lg bg-surface-sunken p-2">
                       <code className="break-all font-mono text-xs text-fg">
@@ -283,10 +374,10 @@ export function ResourcePreviewModal({
                         onClick={() => {
                           navigator.clipboard?.writeText(data.contentHash ?? "");
                         }}
-                        aria-label="Copy content hash"
+                        aria-label={t("preview.copy_content_hash")}
                         className="shrink-0 rounded px-1.5 py-0.5 text-xs font-medium text-accent-text hover:bg-accent-soft"
                       >
-                        Copy
+                        {t("preview.copy")}
                       </button>
                     </div>
                     {data.onchainStatus === "registered" && data.onchainTxHash && (
@@ -295,13 +386,13 @@ export function ResourcePreviewModal({
                         value={data.onchainTxHash}
                         className="text-xs text-accent-text hover:text-accent-hover"
                       >
-                        View registration on Stellar Explorer ↗
+                        {t("preview.view_registration")}
                       </ExplorerLink>
                     )}
                   </div>
                 ) : (
                   <p className="mt-1 text-sm italic text-fg-subtle">
-                    No integrity anchor available for this resource.
+                    {t("preview.no_integrity")}
                   </p>
                 )}
               </div>
@@ -311,7 +402,7 @@ export function ResourcePreviewModal({
                   onClick={onClose}
                   className="w-full rounded-lg px-4 py-3 text-sm font-medium text-fg hover:bg-surface-hover sm:w-auto sm:py-2"
                 >
-                  Close
+                  {t("preview.close")}
                 </button>
                 <button
                   onClick={() => {
@@ -319,14 +410,23 @@ export function ResourcePreviewModal({
                   }}
                   className="w-full rounded-lg border border-line-strong px-4 py-3 text-sm font-medium text-fg hover:bg-surface-hover sm:w-auto sm:py-2"
                 >
-                  Copy access URL
+                  {t("preview.copy_access_url")}
                 </button>
+                {onCopyLink && (
+                  <button
+                    type="button"
+                    onClick={onCopyLink}
+                    className="w-full rounded-lg border border-line-strong px-4 py-3 text-sm font-medium text-fg hover:bg-surface-hover sm:w-auto sm:py-2"
+                  >
+                    {t("preview.copy_link")}
+                  </button>
+                )}
                 {onBuy && (
                   <button
-                    onClick={onBuy}
+                    onClick={() => onBuy(data)}
                     className="synapse-btn synapse-btn--primary w-full sm:w-auto"
                   >
-                    Buy {data.price} USDC
+                    {t("preview.buy", { price: data.price })}
                   </button>
                 )}
               </div>

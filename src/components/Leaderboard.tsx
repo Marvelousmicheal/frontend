@@ -1,5 +1,6 @@
 import React, { useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { retryAfterMsFrom } from "../api/http.js";
 import { useAsync } from "../hooks/useAsync.js";
 import { fetchLeaderboard, type LeaderboardEntry } from "../api/resources.js";
 import { ExplorerLink } from "./ExplorerLink.js";
@@ -19,6 +20,47 @@ const earnedOf = (e: LeaderboardEntry) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+interface DecimalAmount {
+  sign: -1 | 0 | 1;
+  whole: string;
+  fraction: string;
+}
+
+function decimalAmount(value: string): DecimalAmount | null {
+  const match = /^([+-]?)(\d+)(?:\.(\d*))?$/.exec(value.trim());
+  if (!match) return null;
+
+  const whole = match[2].replace(/^0+(?=\d)/, "");
+  const fraction = (match[3] ?? "").replace(/0+$/, "");
+  const isZero = whole === "0" && fraction.length === 0;
+  return {
+    sign: isZero ? 0 : match[1] === "-" ? -1 : 1,
+    whole,
+    fraction,
+  };
+}
+
+function compareEarned(leftValue: string, rightValue: string): number {
+  const zero: DecimalAmount = { sign: 0, whole: "0", fraction: "" };
+  const left = decimalAmount(leftValue) ?? zero;
+  const right = decimalAmount(rightValue) ?? zero;
+
+  if (left.sign !== right.sign) return left.sign - right.sign;
+  if (left.sign === 0) return 0;
+
+  let magnitude = left.whole.length - right.whole.length;
+  if (magnitude === 0) {
+    magnitude = left.whole === right.whole ? 0 : left.whole > right.whole ? 1 : -1;
+  }
+  if (magnitude === 0) {
+    const fractionLength = Math.max(left.fraction.length, right.fraction.length);
+    const leftFraction = left.fraction.padEnd(fractionLength, "0");
+    const rightFraction = right.fraction.padEnd(fractionLength, "0");
+    magnitude = leftFraction === rightFraction ? 0 : leftFraction > rightFraction ? 1 : -1;
+  }
+  return magnitude * left.sign;
+}
+
 function initials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
@@ -31,10 +73,11 @@ export function Leaderboard() {
     status,
     data: entries,
     error,
+    errorObject,
     retry,
   } = useAsync<LeaderboardEntry[]>((signal) => fetchLeaderboard(signal), []);
 
-  const ranked = useMemo(() => [...(entries ?? [])].sort((a, b) => earnedOf(b) - earnedOf(a)), [entries]);
+  const ranked = useMemo(() => [...(entries ?? [])].sort((a, b) => compareEarned(b.totalEarned, a.totalEarned)), [entries]);
   const totalEarned = useMemo(() => sumUsdc(ranked.map((e) => e.totalEarned)), [ranked]);
   const totalNumber = Number.parseFloat(totalEarned);
 
@@ -71,7 +114,7 @@ export function Leaderboard() {
       <>
         {header}
         <div aria-live="assertive">
-          <ErrorBanner message={error ?? t("leaderboard.load_failed")} onRetry={retry} />
+          <ErrorBanner message={error ?? t("leaderboard.load_failed")} retryAfterMs={retryAfterMsFrom(errorObject)} onRetry={retry} />
         </div>
       </>
     );
@@ -96,7 +139,7 @@ export function Leaderboard() {
   return (
     <>
       {header}
-      <div className="relative overflow-x-auto rounded-xl border border-line bg-surface shadow-sm" aria-live="polite">
+      <div className="relative hidden overflow-x-auto rounded-xl border border-line bg-surface shadow-sm sm:block" aria-live="polite">
         <table className="w-full text-left text-sm">
           <thead className="bg-surface-sunken">
             <tr className="border-b border-line text-xs font-medium uppercase tracking-wide text-fg-muted">
@@ -162,6 +205,43 @@ export function Leaderboard() {
           </tbody>
         </table>
       </div>
+      <ul role="list" className="divide-y divide-line rounded-xl border border-line bg-surface shadow-sm sm:hidden" aria-live="polite">
+        {ranked.map((entry, idx) => {
+          const rank = idx + 1;
+          return (
+            <li key={entry.id} className="p-4">
+              <div className="flex items-center gap-3">
+                <span aria-hidden="true" className={RANK_CLASS[rank] ?? "synapse-rank"}>{rank}</span>
+                <div className="min-w-0">
+                  <p className="break-words font-medium text-fg">{entry.name}</p>
+                  <ExplorerLink type="account" value={entry.walletAddress} className="font-mono text-xs text-fg-subtle">
+                    <span className="sr-only">{t("leaderboard.wallet")} </span>
+                    {shortAddress(entry.walletAddress)}
+                  </ExplorerLink>
+                </div>
+              </div>
+              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                <div>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">{t("leaderboard.rank")}</dt>
+                  <dd className="mt-1 tabular-nums text-fg">{rank}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">{t("leaderboard.resources")}</dt>
+                  <dd className="mt-1 tabular-nums text-fg">{formatCount(entry.totalResources)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">{t("leaderboard.sales")}</dt>
+                  <dd className="mt-1 tabular-nums text-fg">{formatCount(entry.totalSales)}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="text-xs font-medium uppercase tracking-wide text-fg-muted">{t("leaderboard.earned")}</dt>
+                  <dd className="mt-1 break-all font-semibold tabular-nums text-accent-text">{formatPrice(entry.totalEarned)}</dd>
+                </div>
+              </dl>
+            </li>
+          );
+        })}
+      </ul>
     </>
   );
 }
