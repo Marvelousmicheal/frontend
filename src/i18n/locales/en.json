@@ -406,6 +406,7 @@
     "resource_url": "Resource URL",
     "recent_payments": "Recent payments",
     "no_payments": "No payments yet",
+    "last_refreshed": "Last refreshed {{time}}",
     "across_resources_plural": "across {{count}} resources"
   },
   "creator": {
@@ -510,6 +511,8 @@
     "view_registration": "View registration on Stellar Explorer ↗",
     "no_integrity": "No integrity anchor available for this resource.",
     "copy": "Copy",
+    "content_hash_copied": "Content hash copied to clipboard",
+    "content_hash_copy_failed": "Couldn't copy the content hash. Select the full hash above to copy it manually.",
     "copy_access_url": "Copy access URL",
     "copy_link": "Copy link",
     "link_copied": "Preview link copied to clipboard",

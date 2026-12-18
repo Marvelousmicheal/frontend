@@ -1,7 +1,7 @@
 import React from "react";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ResourcePreviewModal } from "./ResourcePreviewModal.js";
 import { fetchResourceMeta } from "../api/resources.js";
 import { ApiError } from "../api/http.js";
@@ -28,9 +28,16 @@ const mockResourceMeta = {
 describe("ResourcePreviewModal", () => {
   const mockOnClose = vi.fn();
   const mockOnCopyUrl = vi.fn();
+  let clipboard: PropertyDescriptor | undefined;
 
   beforeEach(() => {
     vi.clearAllMocks();
+    clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  });
+
+  afterEach(() => {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
   });
 
   it("shows loading state before resolving, then renders metadata", async () => {
@@ -216,6 +223,61 @@ describe("ResourcePreviewModal", () => {
     expect(screen.queryByRole("button", { name: /copy content hash/i })).not.toBeInTheDocument();
   });
 
+  it("announces when the content hash is copied", async () => {
+    const hash = "a".repeat(64);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    vi.mocked(fetchResourceMeta).mockResolvedValue({ ...mockResourceMeta, contentHash: hash });
+
+    render(
+      <ResourcePreviewModal resourceId="res-1" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: /copy content hash/i }));
+
+    expect(writeText).toHaveBeenCalledWith(hash);
+    expect(await screen.findByRole("status")).toHaveTextContent("Content hash copied to clipboard");
+  });
+
+  it("announces when clipboard writes reject and keeps the full hash visible", async () => {
+    const hash = "b".repeat(64);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error("Denied")) },
+    });
+    vi.mocked(fetchResourceMeta).mockResolvedValue({ ...mockResourceMeta, contentHash: hash });
+
+    render(
+      <ResourcePreviewModal resourceId="res-1" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: /copy content hash/i }));
+
+    expect(screen.getByText(hash)).toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent(/couldn't copy/i);
+  });
+
+  it("announces when clipboard support is unavailable", async () => {
+    const hash = "c".repeat(64);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    });
+    vi.mocked(fetchResourceMeta).mockResolvedValue({ ...mockResourceMeta, contentHash: hash });
+
+    render(
+      <ResourcePreviewModal resourceId="res-1" onClose={mockOnClose} onCopyUrl={mockOnCopyUrl} />,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: /copy content hash/i }));
+
+    expect(screen.getByText(hash)).toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent(/couldn't copy/i);
+  });
+
   it("recovers when a failed thumbnail source is replaced by a valid one", async () => {
     vi.mocked(fetchResourceMeta).mockResolvedValue({
       ...mockResourceMeta,
@@ -244,6 +306,26 @@ describe("ResourcePreviewModal", () => {
     const secondImg = await screen.findByRole("img", { name: /thumbnail/i });
     expect(secondImg).toHaveAttribute("src", "https://cdn.example.com/valid.png");
     expect(screen.queryByRole("img", { name: /no preview available/i })).not.toBeInTheDocument();
+  });
+
+  it("keeps preview actions in place when artwork is missing (#409)", async () => {
+    vi.mocked(fetchResourceMeta).mockResolvedValue({
+      ...mockResourceMeta,
+      thumbnailUrl: null,
+    });
+
+    render(
+      <ResourcePreviewModal
+        resourceId="res-1"
+        onClose={mockOnClose}
+        onCopyUrl={mockOnCopyUrl}
+        onBuy={vi.fn()}
+      />,
+    );
+
+    const placeholder = await screen.findByRole("img", { name: /no preview available/i });
+    expect(placeholder).toHaveClass("h-32");
+    expect(screen.getByRole("button", { name: "Buy 10.00 USDC" })).toBeInTheDocument();
   });
 
   it("shows the skeleton again when a loaded thumbnail source is replaced by a loading one", async () => {

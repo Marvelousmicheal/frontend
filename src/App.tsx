@@ -754,8 +754,7 @@ export default function App() {
             onReturnToCatalog={() => { closeModal(); retryResources(); }}
             onBuy={(meta) => setActiveModal({
               kind: "buy",
-              // A shared link can point at a listing outside the loaded catalog.
-              resource: resources.find((r) => r.id === meta.id) ?? { ...meta, walletAddress: meta.publisherWallet },
+              resource: { ...meta, walletAddress: meta.publisherWallet },
             })} />
         </Suspense>
       )}
