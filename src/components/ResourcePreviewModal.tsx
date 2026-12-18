@@ -1,9 +1,12 @@
+import React, { useEffect, useRef, useState } from "react";
+import { fetchResourceMeta } from "../api/resources.js";
 import React, { useEffect, useRef, useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchResourceMeta, type ResourceMeta } from "../api/resources.js";
 import { ApiError, retryAfterMsFrom } from "../api/http.js";
 import { restoreFocus } from "../lib/restoreFocus.js";
 import { useAsync } from "../hooks/useAsync.js";
+import { useDialogKeyboard } from "../hooks/useDialogKeyboard.js";
 import { ErrorBanner } from "./ErrorBanner.js";
 import { ExplorerLink } from "./ExplorerLink.js";
 
@@ -130,8 +133,9 @@ export function ResourcePreviewModal({
   );
 
   const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
+  // Use shared dialog keyboard behavior
+  useDialogKeyboard(dialogRef, { onClose });
   // Focus management
   useEffect(() => {
     previousFocusRef.current = document.activeElement as HTMLElement | null;
@@ -201,7 +205,6 @@ export function ResourcePreviewModal({
         aria-labelledby="preview-title"
         aria-describedby={data?.description ? "preview-desc" : undefined}
         tabIndex={-1}
-        onKeyDown={handleTabKey}
         className="relative w-full h-full max-w-none overflow-y-auto rounded-none bg-surface-raised p-4 shadow-xl outline-none sm:h-auto sm:max-w-lg sm:rounded-2xl sm:p-6"
       >
         <div className="mb-4 flex items-center justify-between">

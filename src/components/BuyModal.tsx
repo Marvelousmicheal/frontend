@@ -1,3 +1,9 @@
+import React, { useRef } from "react";
+import { useTranslation } from "react-i18next";
+import { useBuyResource } from "../hooks/useBuyResource.js";
+import { useDialogKeyboard } from "../hooks/useDialogKeyboard.js";
+import { FREIGHTER_INSTALL_URL } from "../lib/freighter.js";
+import { safeExternalUrl } from "../lib/safeExternalUrl.js";
 import React, { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useBuyResource } from "../hooks/useBuyResource.js";
@@ -48,6 +54,8 @@ export function BuyModal({
   walletErrorCode,
 }: BuyModalProps) {
   const { t } = useTranslation();
+  const { status, result, error, buy, reset } = useBuyResource(walletAddress);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const { status, result, error, errorCode, buy, reset, retryDelivery, updatedAmount, receiptId: lastReceiptId } = useBuyResource(walletAddress);
   const displayPrice = formatPrice(price);
   const safeResultUrl = result?.url ? safeExternalUrl(result.url) : null;
@@ -70,6 +78,13 @@ export function BuyModal({
     if (status === "paying") return;
     reset();
     onClose();
+  };
+
+  // Use shared dialog keyboard behavior with payment block
+  useDialogKeyboard(dialogRef, {
+    onClose: handleClose,
+    canClose: () => status !== "paying",
+  });
   }, [status, reset, onClose]);
 
   const dialogRef = useDialogA11y<HTMLDivElement>({
