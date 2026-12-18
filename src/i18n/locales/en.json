@@ -407,7 +407,14 @@
     "recent_payments": "Recent payments",
     "no_payments": "No payments yet",
     "last_refreshed": "Last refreshed {{time}}",
-    "across_resources_plural": "across {{count}} resources"
+    "across_resources_plural": "across {{count}} resources",
+    "reporting_period": "Reporting period",
+    "reporting_period_all_time": "All time",
+    "reporting_period_note": "Aggregate figures cover all settled payments since your first sale.",
+    "aggregate_revenue": "Aggregate revenue",
+    "aggregate_revenue_note": "Lifetime totals across all your resources.",
+    "recent_payment_activity": "Recent payment activity",
+    "recent_payment_activity_note": "The latest individual payments only — these are not included in the aggregate totals above."
   },
   "creator": {
     "error": "Failed to load your resources.",

@@ -407,7 +407,13 @@
     "recent_payments": "Pagos recientes",
     "no_payments": "Aún no hay pagos",
     "last_refreshed": "Última actualización {{time}}",
-    "across_resources_plural": "en {{count}} recursos"
+    "across_resources_plural": "en {{count}} recursos",
+    "reporting_period": "Período del informe",
+    "reporting_period_all_time": "Todo el tiempo",
+    "reporting_period_note": "Las cifras totales cubren todo el historial de ventas de tus recursos.",
+    "aggregate_metrics": "Métricas agregadas",
+    "aggregate_metrics_note": "Totales acumulados de todas las ventas liquidadas.",
+    "recent_payments_note": "Pagos individuales más recientes, no incluidos en los totales anteriores."
   },
   "creator": {
     "error": "No se pudieron cargar tus recursos.",
