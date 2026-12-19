@@ -27,7 +27,7 @@
     "@stellar/freighter-api": "^6.0.1",
     "@stellar/stellar-sdk": "^17.4.0",
     "@x402/fetch": "^2.33.0",
-    "@x402/stellar": "^2.32.0",
+    "@x402/stellar": "^2.34.0",
     "i18next": "^27.2.11",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
