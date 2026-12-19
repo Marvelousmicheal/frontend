@@ -14,6 +14,10 @@ Each `issue-NNN-*.md` file documents one tracked issue end to end: background ro
 
 | Document | Issue | Covers |
 |---|---|---|
+| [issue-425-keyboard-selection-stable-suggestion-refresh.md](./issue-425-keyboard-selection-stable-suggestion-refresh.md) | [#425](https://github.com/SynapsVault/frontend/issues/425) | Anchoring suggestion keyboard selection across result refreshes |
+| [issue-426-correct-inverted-price-bounds.md](./issue-426-correct-inverted-price-bounds.md) | [#426](https://github.com/SynapsVault/frontend/issues/426) | Validating, messaging, and suspending inverted min/max price filters |
+| [issue-427-catalog-search-scope-discoverable.md](./issue-427-catalog-search-scope-discoverable.md) | [#427](https://github.com/SynapsVault/frontend/issues/427) | Confirming and surfacing the backend search matching scope |
+| [issue-428-keep-creator-inventory-on-refresh-failure.md](./issue-428-keep-creator-inventory-on-refresh-failure.md) | [#428](https://github.com/SynapsVault/frontend/issues/428) | Keeping the creator dashboard mounted with stale feedback on failed refreshes |
 | [issue-429-verification-registration-milestones.md](./issue-429-verification-registration-milestones.md) | [#429](https://github.com/SynapsVault/frontend/issues/429) | Verification and on-chain registration state matrix |
 | [issue-430-creator-action-listing-identity.md](./issue-430-creator-action-listing-identity.md) | [#430](https://github.com/SynapsVault/frontend/issues/430) | Accessible labels for creator dashboard actions |
 | [issue-431-defer-sw-reload-during-signing-uploads.md](./issue-431-defer-sw-reload-during-signing-uploads.md) | [#431](https://github.com/SynapsVault/frontend/issues/431) | Deferring service-worker reloads during signing and uploads |
@@ -22,6 +26,10 @@ Each `issue-NNN-*.md` file documents one tracked issue end to end: background ro
 | [issue-434-translation-parity-pull-requests.md](./issue-434-translation-parity-pull-requests.md) | [#434](https://github.com/SynapsVault/frontend/issues/434) | Running translation parity checks on pull requests |
 | [issue-435-docker-ci-api-proxy-fixture-backend.md](./issue-435-docker-ci-api-proxy-fixture-backend.md) | [#435](https://github.com/SynapsVault/frontend/issues/435) | Exercising the production `/api` proxy in Docker CI with a fixture backend |
 | [issue-436-smoke-test-production-catalog-locales.md](./issue-436-smoke-test-production-catalog-locales.md) | [#436](https://github.com/SynapsVault/frontend/issues/436) | Smoke-testing the production catalog in both supported locales |
+| [issue-437-bundle-budget-ci-job-summary.md](./issue-437-bundle-budget-ci-job-summary.md) | [#437](https://github.com/SynapsVault/frontend/issues/437) | Reporting bundle budget overruns in the CI job summary |
+| [issue-438-verify-production-shell-backend-outage.md](./issue-438-verify-production-shell-backend-outage.md) | [#438](https://github.com/SynapsVault/frontend/issues/438) | Verifying the production shell during a backend outage |
+| [issue-439-reproducible-testnet-checkout.md](./issue-439-reproducible-testnet-checkout.md) | [#439](https://github.com/SynapsVault/frontend/issues/439) | Documenting a reproducible testnet checkout |
+| [issue-440-creator-onboarding-connection-registration.md](./issue-440-creator-onboarding-connection-registration.md) | [#440](https://github.com/SynapsVault/frontend/issues/440) | Documenting creator onboarding from connection through registration |
 
 ## Conventions
 
