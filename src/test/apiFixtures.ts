@@ -97,3 +97,44 @@ export const FIXTURE_CLOUDFLARE_504_HTML = `<!DOCTYPE html>
 </div>
 </body>
 </html>`;
+
+// ---------------------------------------------------------------------------
+// Analytics payloads at USDC precision (issue #413)
+// ---------------------------------------------------------------------------
+
+/**
+ * A realistic analytics response whose creator earnings are expressed at the
+ * supported USDC precision (up to 7 decimal places, i.e. 0.0000001 USDC).
+ *
+ * The values are chosen so that naive floating-point arithmetic drifts:
+ * summing them in a different order, or computing shares with binary floats,
+ * produces totals and percentages that disagree with the exact decimal sums.
+ * Tests should verify that sorting, totals, and shares all agree.
+ */
+export const FIXTURE_ANALYTICS_USDC_PRECISION = JSON.stringify({
+  period: "2024-06",
+  currency: "USDC",
+  creators: [
+    { id: "creator-1", name: "Atlas", earnings: "1234.5678901" },
+    { id: "creator-2", name: "Borealis", earnings: "0.0000001" },
+    { id: "creator-3", name: "Cascade", earnings: "9876.5432109" },
+    { id: "creator-4", name: "Delta", earnings: "0.1000000" },
+    { id: "creator-5", name: "Echo", earnings: "42.0000007" },
+  ],
+  totalEarnings: "11153.2111018",
+});
+
+/**
+ * A minimal two-creator analytics payload at USDC precision where the shares
+ * are exact halves, used to assert that share percentages sum to 100% without
+ * floating-point residue.
+ */
+export const FIXTURE_ANALYTICS_USDC_EQUAL_SHARES = JSON.stringify({
+  period: "2024-07",
+  currency: "USDC",
+  creators: [
+    { id: "creator-a", name: "Alpha", earnings: "0.0000001" },
+    { id: "creator-b", name: "Beta", earnings: "0.0000001" },
+  ],
+  totalEarnings: "0.0000002",
+});

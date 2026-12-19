@@ -12,16 +12,40 @@ interface Props {
   apiKey: string;
 }
 
-const earnedOf = (r: ResourceStat) => {
-  const n = Number.parseFloat(r.totalEarned);
-  return Number.isFinite(n) ? n : 0;
+// USDC has 6 decimals on-chain; we normalize to 7 decimal places (scaled integer
+// units) so sorting, totals, and shares all operate on the same representation
+// and agree at supported precision without floating-point drift.
+const USDC_DECIMALS = 7;
+const USDC_SCALE = 10n ** BigInt(USDC_DECIMALS);
+
+const normalizeUsdc = (value: string | number | null | undefined): bigint => {
+  if (value === null || value === undefined) return 0n;
+  const raw = typeof value === "number" ? value.toFixed(USDC_DECIMALS) : String(value).trim();
+  if (!raw) return 0n;
+  const match = /^(-)?(\d*)(?:\.(\d*))?$/.exec(raw);
+  if (!match) return 0n;
+  const [, sign, whole = "", frac = ""] = match;
+  const paddedFrac = (frac + "0".repeat(USDC_DECIMALS)).slice(0, USDC_DECIMALS);
+  const units = BigInt(whole || "0") * USDC_SCALE + BigInt(paddedFrac || "0");
+  return sign ? -units : units;
 };
+
+const usdcToNumber = (units: bigint): number => Number(units) / Number(USDC_SCALE);
+
+const earnedUnitsOf = (r: ResourceStat) => normalizeUsdc(r.totalEarned);
+=======
 
 export function AnalyticsDashboard({ apiKey }: Props) {
   const { t, i18n } = useTranslation();
   const { data, loading, error, errorObject, lastRefreshedAt, retry } = useAnalytics(apiKey);
 
-  const sorted = useMemo(() => [...(data?.resources ?? [])].sort((a, b) => earnedOf(b) - earnedOf(a)), [data]);
+  const sorted = useMemo(() => {
+    const resources = data?.resources ?? [];
+    return [...resources].sort((a, b) => {
+      const diff = earnedUnitsOf(b) - earnedUnitsOf(a);
+      return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+    });
+  }, [data]);
   const lastRefreshed = lastRefreshedAt
     ? (
         <p className="text-xs text-fg-muted">
@@ -63,7 +87,8 @@ export function AnalyticsDashboard({ apiKey }: Props) {
       </div>
     );
 
-  const totalEarned = Number.parseFloat(summary.totalEarned) || 0;
+  const totalEarnedUnits = normalizeUsdc(summary.totalEarned);
+  const totalEarned = usdcToNumber(totalEarnedUnits);
   const avgSale = summary.totalSales > 0 ? totalEarned / summary.totalSales : 0;
   const { verified, pending, rejected } = summary.verification;
 
@@ -71,8 +96,15 @@ export function AnalyticsDashboard({ apiKey }: Props) {
     <div className="space-y-6" aria-live="polite" aria-busy={loading}>
       {lastRefreshed}
 
-      {/* Summary cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
+      {/* Aggregate revenue metrics */}
+      <section aria-labelledby="analytics-aggregate-heading" className="space-y-3">
+        <div className="space-y-1">
+          <h2 id="analytics-aggregate-heading" className="text-base font-semibold text-fg">
+            {t("analytics.aggregate_heading")}
+          </h2>
+          <p className="text-xs text-fg-muted">{t("analytics.aggregate_period_note")}</p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         <StatCard
           label={t("analytics.total_earned")}
           value={formatPrice(summary.totalEarned)}
@@ -96,17 +128,25 @@ export function AnalyticsDashboard({ apiKey }: Props) {
           tone="success"
           note={t("analytics.verification_summary", { verified, pending, rejected })}
         />
-      </div>
+        </div>
+      </section>
 
       {/* Per-resource breakdown */}
-      <div className="rounded-xl border border-line bg-surface shadow-sm">
-        <h2 className="border-b border-line px-4 py-3 text-base font-semibold text-fg sm:px-5">{t("analytics.earnings_by_resource")}</h2>
+      <section aria-labelledby="analytics-breakdown-heading" className="rounded-xl border border-line bg-surface shadow-sm">
+        <div className="space-y-1 border-b border-line px-4 py-3 sm:px-5">
+          <h2 id="analytics-breakdown-heading" className="text-base font-semibold text-fg">
+            {t("analytics.earnings_by_resource")}
+          </h2>
+          <p className="text-xs text-fg-muted">{t("analytics.breakdown_period_note")}</p>
+        </div>
         <ul role="list" className="divide-y divide-line">
-          {sorted.map((r) => (
-            <ResourceRow key={r.id} resource={r} share={totalEarned > 0 ? earnedOf(r) / totalEarned : 0} />
-          ))}
+          {sorted.map((r) => {
+            const units = earnedUnitsOf(r);
+            const share = totalEarnedUnits > 0n ? Number((units * 10000n) / totalEarnedUnits) / 10000 : 0;
+            return <ResourceRow key={r.id} resource={r} share={share} />;
+          })}
         </ul>
-      </div>
+      </section>
     </div>
   );
 }
@@ -193,7 +233,10 @@ function ResourceRow({ resource: r, share }: { resource: ResourceStat; share: nu
           <p className="mt-1 block truncate font-mono text-xs text-fg-subtle">{r.accessUrl}</p>
         )}
 
-        <p className="mt-4 text-xs font-medium uppercase tracking-wide text-fg-muted">{t("analytics.recent_payments")}</p>
+        <div className="mt-4 space-y-1">
+          <p className="text-xs font-medium uppercase tracking-wide text-fg-muted">{t("analytics.recent_payments")}</p>
+          <p className="text-xs text-fg-subtle">{t("analytics.recent_payments_note")}</p>
+        </div>
         {r.recentPayments.length > 0 ? (
           <ul className="mt-2 divide-y divide-line">
             {r.recentPayments.map((p, i) => (
@@ -209,15 +252,29 @@ function ResourceRow({ resource: r, share }: { resource: ResourceStat; share: nu
 }
 
 function PaymentRow({ payment: p }: { payment: RecentPayment }) {
+  const { t, i18n } = useTranslation();
+  const paidDate = new Date(p.paidAt);
+  const paidLabel = Number.isNaN(paidDate.getTime())
+    ? p.paidAt
+    : paidDate.toLocaleString(i18n.language || undefined);
+
   return (
-    <li className="flex items-center justify-between gap-3 py-1.5 text-xs">
-      <span className="font-mono text-fg-muted" title={p.payerAddress}>
-        {shortAddress(p.payerAddress)}
-      </span>
-      <time className="ml-auto text-fg-subtle" dateTime={p.paidAt} title={new Date(p.paidAt).toLocaleString()}>
-        {timeAgo(p.paidAt)}
-      </time>
-      <span className="w-20 text-right font-mono font-medium tabular-nums text-fg">{formatPrice(p.amount)} USDC</span>
+    <li className="flex flex-col gap-1 py-2 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-fg-subtle">{t("analytics.payer")}</span>
+        <span className="break-all font-mono text-fg-muted">{shortAddress(p.payerAddress)}</span>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-fg-subtle">{t("analytics.amount")}</span>
+        <span className="font-mono font-medium tabular-nums text-fg">{formatPrice(p.amount)} USDC</span>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="text-fg-subtle">{t("analytics.paid_at")}</span>
+        <time className="text-fg-muted" dateTime={p.paidAt}>
+          {timeAgo(p.paidAt)}
+          <span className="ml-1 text-fg-subtle">({paidLabel})</span>
+        </time>
+      </div>
     </li>
   );
 }
