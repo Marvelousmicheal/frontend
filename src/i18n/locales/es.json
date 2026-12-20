@@ -374,7 +374,7 @@
     "placeholder": "G…",
     "look_up": "Consultar",
     "searching": "Consultando…",
-    "invalid_address": "Introduzca una dirección de Stellar válida: 56 caracteres que empiezan por G.",
+    "invalid_address": "Introduzca una dirección de Stellar válida: 56 caracteres que empiezan por G. Compruebe que no tenga errores.",
     "load_failed": "No se pudieron cargar las compras.",
     "use_connected": "Usar la billetera conectada",
     "prompt_title": "Encuentre sus compras",

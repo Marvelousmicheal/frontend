@@ -374,7 +374,7 @@
     "placeholder": "G…",
     "look_up": "Look up",
     "searching": "Looking up…",
-    "invalid_address": "Enter a valid Stellar address: 56 characters starting with G.",
+    "invalid_address": "Enter a valid Stellar address: 56 characters starting with G. Check it for typos.",
     "load_failed": "Failed to load purchases.",
     "use_connected": "Use connected wallet",
     "prompt_title": "Find your purchases",

@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { fetchBuyerPayments, receiptUrl, type PaymentReceipt } from "../api/payments.js";
+import { parseStellarAccountId } from "../lib/stellarAddress.js";
 import { formatPrice, shortAddress } from "./ResourceCard.js";
 import { sumUsdc } from "./StatCard.js";
-
-/** Stellar account ID (ed25519 public key, StrKey "G…"). */
-const STELLAR_ADDRESS = /^G[A-Z2-7]{55}$/;
 
 interface Props {
   /** Looked up automatically when set (e.g. the connected wallet). */
@@ -31,8 +29,8 @@ export function PurchasesDashboard({ initialWallet = "", connectedWallet = null,
 
   const search = useCallback(
     async (raw: string) => {
-      const target = raw.trim().toUpperCase();
-      if (!STELLAR_ADDRESS.test(target)) {
+      const target = parseStellarAccountId(raw);
+      if (target === null) {
         requestId.current++;
         setLoading(false);
         setInvalid(true);
